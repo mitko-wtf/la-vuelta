@@ -779,3 +779,245 @@ test open_with_a_malformed_prize_bundle() fail {
   expect [state, _] = tx.outputs
   run_open(Transaction { ..tx, outputs: [state, prize_lock(twice, 100_000_000)] })
 }
+
+// Negative tests from the review: attacks that are already blocked ----------
+
+fn first_entry() -> (RaffleDatum, RaffleDatum, Transaction) {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  (before, after, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_minting_a_raffle_token_on_the_side() fail {
+  let (before, _, tx) = first_entry()
+  let mint = assets.add(tx.mint, fx.raffle_hash, "extra", 1)
+  run_enter(before, fx.alice, 10, Transaction { ..tx, mint: mint })
+}
+
+test enter_minting_other_tickets_in_the_same_tx() fail {
+  let (before, _, tx) = first_entry()
+  let mint = assets.add(tx.mint, fx.ticket_policy, "2026-W51", 5)
+  run_enter(before, fx.alice, 10, Transaction { ..tx, mint: mint })
+}
+
+test enter_with_a_negative_amount() fail {
+  let before = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let after = fx.raffle_datum([Pair(fx.alice, 5)], 5)
+  let tx =
+    Transaction {
+      ..enter_tx(before, after, fx.alice, 0),
+      mint: assets.from_asset(fx.ticket_policy, fx.week, 5),
+    }
+  run_enter(before, fx.alice, -5, tx)
+}
+
+test enter_two_raffles_with_one_burn() fail {
+  let (before, after, tx) = first_entry()
+  let other = Input { ..fx.raffle_input(before), output_reference: fx.out_ref(3) }
+  run_enter(
+    before,
+    fx.alice,
+    10,
+    Transaction {
+      ..tx,
+      inputs: [fx.raffle_input(before), other],
+      outputs: [fx.raffle_output(after), fx.raffle_output(after)],
+    },
+  )
+}
+
+test enter_moving_the_state_to_another_stake_address() fail {
+  let (before, after, tx) = first_entry()
+  let moved =
+    Output {
+      ..fx.raffle_output(after),
+      address: address.from_script(fx.raffle_hash)
+        |> address.with_delegation_key(fx.alice),
+    }
+  run_enter(before, fx.alice, 10, Transaction { ..tx, outputs: [moved] })
+}
+
+test enter_adding_a_reference_script() fail {
+  let (before, after, tx) = first_entry()
+  let out = Output { ..fx.raffle_output(after), reference_script: Some(fx.raffle_hash) }
+  run_enter(before, fx.alice, 10, Transaction { ..tx, outputs: [out] })
+}
+
+test enter_adding_a_token_to_the_state() fail {
+  let (before, after, tx) = first_entry()
+  let out =
+    Output {
+      ..fx.raffle_output(after),
+      value: assets.add(fx.raffle_output(after).value, fx.ticket_policy, "junk", 1),
+    }
+  run_enter(before, fx.alice, 10, Transaction { ..tx, outputs: [out] })
+}
+
+test enter_adding_ada_for_min_utxo() {
+  let (before, after, tx) = first_entry()
+  let out =
+    Output {
+      ..fx.raffle_output(after),
+      value: assets.add(fx.raffle_output(after).value, "", "", 1_000_000),
+    }
+  run_enter(before, fx.alice, 10, Transaction { ..tx, outputs: [out] })
+}
+
+test enter_on_a_state_without_the_thread_nft() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let fake =
+    Input {
+      ..fx.raffle_input(before),
+      output: Output { ..fx.raffle_output(before), value: assets.from_lovelace(5_000_000) },
+    }
+  let out = Output { ..fx.raffle_output(after), value: assets.from_lovelace(5_000_000) }
+  run_enter(
+    before,
+    fx.alice,
+    10,
+    Transaction { ..enter_tx(before, after, fx.alice, 10), inputs: [fake], outputs: [out] },
+  )
+}
+
+test draw_settling_two_raffles_at_once() fail {
+  let d = fx.raffle_datum(entries(), 50)
+  let tx = draw_tx(the_winner())
+  let other = Input { ..fx.raffle_input(d), output_reference: fx.out_ref(4) }
+  run_draw(
+    fx.secret,
+    Transaction { ..tx, inputs: [fx.raffle_input(d), other, fx.prize_input(fx.prize())] },
+  )
+}
+
+test draw_minting_a_new_thread_on_the_side() fail {
+  let tx = draw_tx(the_winner())
+  run_draw(
+    fx.secret,
+    Transaction { ..tx, mint: assets.add(tx.mint, fx.raffle_hash, "new", 1) },
+  )
+}
+
+test draw_with_a_second_prize_at_another_stake_address() fail {
+  let d = fx.raffle_datum(entries(), 50)
+  let tx = draw_tx(the_winner())
+  let staked =
+    Input {
+      output_reference: fx.out_ref(2),
+      output: Output {
+        ..fx.prize_input(fx.prize()).output,
+        address: address.from_script(fx.vesting_hash)
+          |> address.with_delegation_key(fx.operator),
+      },
+    }
+  run_draw(
+    fx.secret,
+    Transaction { ..tx, inputs: [fx.raffle_input(d), fx.prize_input(fx.prize()), staked] },
+  )
+}
+
+test draw_pays_the_winner_at_any_stake_address() {
+  let tx = draw_tx(the_winner())
+  let out =
+    Output {
+      ..fx.pay_to(the_winner(), 100_000_000),
+      address: address.from_verification_key(the_winner())
+        |> address.with_delegation_key(fx.bob),
+    }
+  run_draw(fx.secret, Transaction { ..tx, outputs: [out] })
+}
+
+test draw_split_over_two_outputs_to_the_winner() {
+  let tx = draw_tx(the_winner())
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..tx,
+      outputs: [fx.pay_to(the_winner(), 60_000_000), fx.pay_to(the_winner(), 40_000_000)],
+    },
+  )
+}
+
+test draw_after_the_reveal_deadline_is_still_allowed() {
+  let tx = draw_tx(the_winner())
+  run_draw(fx.secret, Transaction { ..tx, validity_range: fx.after_deadline() })
+}
+
+test draw_with_an_open_ended_range() fail {
+  let tx = draw_tx(the_winner())
+  run_draw(
+    fx.secret,
+    Transaction { ..tx, validity_range: interval.before(fx.reveal_deadline) },
+  )
+}
+
+test void_minting_a_new_thread_on_the_side() fail {
+  let tx = void_tx(fx.raffle_datum([], 0), fx.after_close())
+  run_void(Transaction { ..tx, mint: assets.add(tx.mint, fx.raffle_hash, "new", 1) })
+}
+
+test close_thread_cannot_mint() fail {
+  raffle.mint(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    CloseThread,
+    fx.raffle_hash,
+    Transaction { ..fx.base_tx(), mint: assets.from_asset(fx.raffle_hash, "x", 1) },
+  )
+}
+
+test open_minting_two_threads() fail {
+  let tx = open_tx(fresh())
+  run_open(Transaction { ..tx, mint: assets.add(tx.mint, fx.raffle_hash, "twin", 1) })
+}
+
+test open_with_an_extra_token_in_the_state() fail {
+  let tx = open_tx(fresh())
+  expect [state, lock] = tx.outputs
+  let stuffed =
+    Output { ..state, value: assets.add(state.value, fx.ticket_policy, fx.week, 100) }
+  run_open(Transaction { ..tx, outputs: [stuffed, lock] })
+}
+
+test open_with_a_reference_script_in_the_state() fail {
+  let tx = open_tx(fresh())
+  expect [state, lock] = tx.outputs
+  run_open(
+    Transaction {
+      ..tx,
+      outputs: [Output { ..state, reference_script: Some(fx.raffle_hash) }, lock],
+    },
+  )
+}
+
+test open_with_two_state_outputs() fail {
+  let tx = open_tx(fresh())
+  expect [state, lock] = tx.outputs
+  run_open(Transaction { ..tx, outputs: [state, state, lock] })
+}
+
+test open_with_a_script_sponsor_that_did_not_run() fail {
+  let prize = VestingDatum { ..fx.prize(), locker: Script(fx.ticket_policy) }
+  let d = RaffleDatum { ..fresh(), prize: prize }
+  let tx = open_tx(d)
+  run_open(Transaction { ..tx, extra_signatories: [fx.operator] })
+}
+
+test open_with_a_script_sponsor_that_ran() {
+  let prize = VestingDatum { ..fx.prize(), locker: Script(fx.ticket_policy) }
+  let d = RaffleDatum { ..fresh(), prize: prize }
+  let tx = open_tx(d)
+  run_open(
+    Transaction {
+      ..tx,
+      extra_signatories: [fx.operator],
+      withdrawals: [Pair(Script(fx.ticket_policy), 0)],
+    },
+  )
+}
+
+test open_with_close_after_reveal_deadline() fail {
+  run_open(open_tx(RaffleDatum { ..fresh(), reveal_deadline: fx.close_time }))
+}
