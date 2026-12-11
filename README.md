@@ -36,21 +36,26 @@ Work in progress during the hackathon (10 to 13 December 2026).
 | Item | Status |
 |---|---|
 | cardano-init scaffold | Done (first commit) |
-| Target network | Cardano preprod |
-| Validators (tickets, raffle, settings) | In progress |
-| Tests for our validators | In progress |
+| Target network | Cardano preprod (deployed) |
+| Validators (tickets, raffle; settings and vesting from ContractsLibrary) | Done, deployed |
+| Tests for our validators | Done (62 Aiken tests + devnet end-to-end week) |
 | Frontend (`just frontend`) | To do |
 | Pitch (PDF) | To do |
 
 ## Deployed on preprod
 
-Script addresses and policy IDs will be listed here once deployed.
+Deployed 11 December 2026. Deployment identifiers are in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json); everything below is derived from them (`just -f off-chain/Justfile dev` prints it).
 
-| Contract | Script address / policy ID |
-|---|---|
-| Tickets (minting policy) | to be deployed |
-| Raffle (validator) | to be deployed |
-| Settings | to be deployed |
+| Contract | Source | Policy ID / script hash | Address |
+|---|---|---|---|
+| Settings (`settings_typed`) | ContractsLibrary, used as is | `f94a8a2502454e3e7d242a85aa0c8fbc8cb684ee5ef73a87ed041ee3` | `addr_test1wru54z39qfz5u0nays4gt2sv377ged5yae00ww58a5zpacc9lz8rt` |
+| Prize lock (linear vesting) | ContractsLibrary, used as is | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` | vesting script address |
+| Tickets (minting policy) | ours | `a411ed44339795b0cb684816d45300d97594f677375d25c132c1e54b` | n/a |
+| Raffle (mint, spend, withdraw-0, publish) | ours | `2915400a4e937782a9ba28199d40aa63baf06348fdd0d4ae2b50a286` | `addr_test1wq532sq2f6fh0q4fhg5pn82q4f3m4urrfr7ap49w9dg29psrfy5nv` |
+
+On-chain activity so far:
+- Deploy (settings launch + raffle withdraw-0 registration): [`8d97ec59…a96e50`](https://preprod.cexplorer.io/tx/8d97ec593d4e9bda6f0b2f1bed0db6afbafd4c203c09de693803144595a96e50)
+- First raffle "Picada y vermut para 4", 100 tADA prize, closes Thursday 17 December 21:00 (Buenos Aires): [`bfeaf2e0…68b12d`](https://preprod.cexplorer.io/tx/bfeaf2e08b4276968847e7f77fe0e6fd9a83311e48204427a75db0ab8268b12d)
 
 ---
 
