@@ -32,6 +32,8 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 | ID | Severity | Title | Status |
 |---|---|---|---|
 | F1 | High | A draw could pay out a dust copy of the prize | Fixed |
+| F2 | Medium | A raffle could open against a missing or underfunded prize | Fixed |
+| F3 | Medium | A malformed prize bundle made the raffle undrawable while the sponsor could still cancel | Fixed |
 
 ### F1. A draw could pay out a dust copy of the prize (high, fixed)
 
@@ -40,6 +42,24 @@ The Draw check found "exactly one input at the vesting address whose datum equal
 Fix: the Draw handler now also requires the winner to receive at least `promised(prize.vesting)`, the totals the datum promises. A dust copy no longer satisfies the draw unless the builder tops it up to the full prize from its own funds. The off-chain `prizeUtxo` lookup now skips UTxOs that hold less than the promised totals, so the honest builder never picks a copy.
 
 Test: `raffle.draw_with_a_dust_copy_of_the_prize` (failed before the fix, passes now).
+
+### F2. A raffle could open against a missing or underfunded prize (medium, fixed)
+
+Open checked the prize datum's shape but not that a prize existed. The off-chain builder happens to lock the prize in the same transaction, but the validator did not require it. An operator and sponsor could open a raffle advertising a prize that was never locked, or locked with less than the datum says. Players would burn tickets into a raffle that can only end in a void. After F1 the winner could no longer be shortchanged, but the tickets would still be lost.
+
+Fix: Open now requires an output at the vesting script, in the same transaction, with an inline datum equal to `prize` and a value covering the promised totals. This matches what `openRaffle` already builds with ContractsLibrary `lockParts`.
+
+Tests: `raffle.open_without_locking_the_prize`, `raffle.open_with_an_underfunded_prize_lock`.
+
+Residual: the sponsor can still take the prize back with vesting `Cancel` after `recovery_time`. That is by design, and Open forces `recovery_time > reveal_deadline`. Two raffles can also share an identical prize datum (the datum has no raffle id); with F2 each raffle has locked its own copy, so each draw finds a funded prize.
+
+### F3. A malformed prize bundle made the raffle undrawable (medium, fixed)
+
+The linear vesting validator checks `bundle_well_formed` (assets in ascending order, none listed twice, no negative total) on `Claim` only. `Cancel` works with any bundle. A sponsor could open a raffle whose prize lists the same asset twice: it looks normal in an app, but no draw can ever claim it, and the sponsor recovers it after `recovery_time` without having to publicly withhold its secret.
+
+Fix: Open now requires `bundle_well_formed(prize.vesting)` (imported from ContractsLibrary, so the rule is the same one vesting uses).
+
+Test: `raffle.open_with_a_malformed_prize_bundle`.
 
 ## Known limitations
 

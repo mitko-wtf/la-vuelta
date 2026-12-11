@@ -65,14 +65,16 @@ Lives at the raffle script address and holds exactly one **raffle thread NFT** u
 
 ### 4.1 Open a raffle
 
-Mints one thread NFT and creates the raffle state UTxO. Usually the sponsor's prize lock goes in the same transaction.
+Mints one thread NFT, creates the raffle state UTxO and locks the sponsor's prize, all in one transaction.
 
 Requires:
 - the operator (from settings) signs;
 - exactly one token minted under the raffle policy, named `blake2b_256(serialise(seed))`, where `seed` is the output reference named in the `Open { seed }` redeemer and must be spent by the transaction;
 - one output at the raffle address holding that NFT, with `entries = []`, `total = 0`, a 32-byte `commitment`, a 32-byte `sponsor_commitment` different from it, and `close_time < reveal_deadline`;
 - the sponsor (the prize's `locker` credential) authorises the transaction;
-- the `prize` is payable by this raffle: `beneficiary = Script(raffle)`, `end_time <= close_time` (fully vested by the draw) and `recovery_time > reveal_deadline` (the sponsor can't take it back while a draw is still allowed).
+- the state output holds only ada and the thread NFT, and has no reference script;
+- the `prize` is payable by this raffle: `beneficiary = Script(raffle)`, `start_time < end_time`, `end_time <= close_time` (fully vested by the draw), `recovery_time > reveal_deadline` (the sponsor can't take it back while a draw is still allowed), and a well-formed `vesting` bundle (ascending, no asset twice, no negative total; otherwise vesting refuses `Claim` but still allows `Cancel`);
+- an output at the vesting script with an inline datum equal to `prize` and at least the assets the datum promises (the prize is really locked when players start entering).
 
 ### 4.2 Enter
 

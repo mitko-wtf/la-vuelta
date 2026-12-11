@@ -22,7 +22,8 @@ use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction, find_input,
 }
 use contracts_library/authorization
-use contracts_library/vesting/types.{VestingDatum}
+use contracts_library/vesting/linear.{bundle_well_formed}
+use contracts_library/vesting/types.{VestedAsset, VestingDatum}
 use contracts_library/withdraw_zero.{accept_registration}
 use la_vuelta/draw
 use la_vuelta/fixtures as fx
@@ -76,6 +77,10 @@ validator raffle(
           ),
           datum.close_time < datum.reveal_deadline,
           prize_payable_by(datum, own_policy),
+          // The prize is locked in this same transaction, holding what its
+          // datum promises, so the raffle can't open against a missing or
+          // underfunded prize.
+          prize_locked(tx.outputs, datum.prize, vesting_hash),
         }
       }
       CloseThread -> {
@@ -210,7 +215,29 @@ fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
     p.start_time < p.end_time,
     p.end_time <= datum.close_time,
     p.recovery_time > datum.reveal_deadline,
+    // The vesting validator refuses to `Claim` a malformed bundle but still
+    // lets the locker `Cancel` it, which would make the raffle undrawable.
+    bundle_well_formed(p.vesting),
   }
+}
+
+/// Some output of this transaction locks `prize` at the vesting script, with
+/// an inline datum equal to it and at least the promised assets.
+fn prize_locked(
+  outputs: List<Output>,
+  prize: VestingDatum,
+  vesting_hash: ScriptHash,
+) -> Bool {
+  let prize_data: Data = prize
+  list.any(
+    outputs_at(outputs, Script(vesting_hash)),
+    fn(output) {
+      output.datum == InlineDatum(prize_data) && value_covers(
+        output.value,
+        promised(prize.vesting),
+      )
+    },
+  )
 }
 
 // ---------------------------------- tests -----------------------------------
@@ -608,9 +635,19 @@ fn open_tx(d: RaffleDatum) -> Transaction {
   Transaction {
     ..fx.base_tx(),
     inputs: [seed()],
-    outputs: [state],
+    outputs: [state, prize_lock(d.prize, 100_000_000)],
     mint: assets.from_asset(fx.raffle_hash, opened_id(), 1),
     extra_signatories: [fx.operator, fx.sponsor],
+  }
+}
+
+/// The sponsor's prize lock, as ContractsLibrary `lockParts` builds it.
+fn prize_lock(prize: VestingDatum, lovelace: Int) -> Output {
+  Output {
+    address: address.from_script(fx.vesting_hash),
+    value: assets.from_lovelace(lovelace),
+    datum: InlineDatum(prize),
+    reference_script: None,
   }
 }
 
@@ -708,4 +745,37 @@ test draw_with_a_dust_copy_of_the_prize() fail {
       outputs: [fx.pay_to(the_winner(), 2_000_000)],
     },
   )
+}
+
+/// F2: a raffle must not open against a prize that does not exist. Players
+/// would burn tickets into a raffle that can never be drawn.
+test open_without_locking_the_prize() fail {
+  let tx = open_tx(fresh())
+  expect [state, _] = tx.outputs
+  run_open(Transaction { ..tx, outputs: [state] })
+}
+
+/// F2: the prize lock must hold what the prize datum promises.
+test open_with_an_underfunded_prize_lock() fail {
+  let tx = open_tx(fresh())
+  expect [state, _] = tx.outputs
+  run_open(Transaction { ..tx, outputs: [state, prize_lock(fx.prize(), 2_000_000)] })
+}
+
+/// F3: a prize bundle the vesting validator will refuse to `Claim` (here an
+/// asset listed twice) can still be recovered by the sponsor with `Cancel`,
+/// so it would be a silent way out of paying.
+test open_with_a_malformed_prize_bundle() fail {
+  let twice =
+    VestingDatum {
+      ..fx.prize(),
+      vesting: [
+        VestedAsset { policy: "", name: "", total: 50_000_000 },
+        VestedAsset { policy: "", name: "", total: 50_000_000 },
+      ],
+    }
+  let d = RaffleDatum { ..fresh(), prize: twice }
+  let tx = open_tx(d)
+  expect [state, _] = tx.outputs
+  run_open(Transaction { ..tx, outputs: [state, prize_lock(twice, 100_000_000)] })
 }
