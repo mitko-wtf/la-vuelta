@@ -444,6 +444,9 @@ button.chip { min-height: 44px; padding: 0 16px; }
 .bigMark.sm { width: 100px; height: 100px; }
 @keyframes markIn { from { transform: scale(.3) rotate(-40deg); opacity: 0; } to { transform: none; opacity: 1; } }
 .success, .result { background: var(--lv-bg); }
+.success { z-index: 290; }
+.welcomeNote { margin-top: 14px; }
+.welcome { box-shadow: var(--lv-shadow-card); }
 
 .fan { position: relative; height: 110px; width: 100%; margin: 20px auto 8px; }
 .mini { position: absolute; left: 50%; top: 14px; width: 170px; height: 74px; margin-left: -85px; background: #fff; border-radius: 14px; display: flex; box-shadow: 0 1px 2px rgba(31, 35, 64, .06), 0 12px 24px -12px rgba(31, 35, 64, .3); border: var(--lv-hairline); animation: fanIn .6s cubic-bezier(.34, 1.4, .64, 1) backwards; }
@@ -532,3 +535,15 @@ button.chip { min-height: 44px; padding: 0 16px; }
   .slide .ill { height: 240px; }
   .slide h1 { font-size: 1.6rem; }
 }
+
+/* ---------- growth: share, together, route ---------- */
+.sharePrev { display: grid; place-items: center; gap: 10px; min-height: 240px; background: var(--lv-niebla); border-radius: var(--lv-radius-lg); padding: 14px; color: var(--lv-text-muted); font-size: var(--lv-text-sm); }
+.sharePrev img { display: block; width: min(100%, 230px); aspect-ratio: 9 / 16; border-radius: 14px; box-shadow: var(--lv-shadow-float); }
+.hint.together { display: flex; gap: 8px; align-items: center; color: var(--lv-azul); }
+.hint.together .ic { width: 18px; height: 18px; }
+.count.ok { background: var(--lv-albahaca-soft); color: var(--lv-albahaca); }
+.routeWin { display: flex; gap: 14px; align-items: center; background: var(--lv-surface-dark); color: #fff; border-radius: var(--lv-radius-xl); padding: 18px 20px; margin-top: 12px; box-shadow: var(--lv-shadow-float); animation: markIn .6s cubic-bezier(.34, 1.4, .64, 1); }
+.routeWin .orb-sm { width: 56px; height: 56px; }
+.routeWin b { display: block; font-size: 1.35rem; letter-spacing: -.03em; }
+.routeWin span { color: var(--lv-sol); font-weight: 600; font-size: 1.1rem; }
+.notice.together { margin-top: 12px; }

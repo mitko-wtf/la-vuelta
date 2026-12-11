@@ -29,7 +29,8 @@ export type PlayerApi = Pick<
   | "explorerTx"
 >;
 
-export type MeInfo = Awaited<ReturnType<PlayerApi["me"]>>;
+/** /api/me also returns questionAnsweredToday (the typed client predates it). */
+export type MeInfo = Awaited<ReturnType<PlayerApi["me"]>> & { questionAnsweredToday?: boolean };
 export type Question = Awaited<ReturnType<PlayerApi["question"]>>;
 
 const DEMO_KEY = "lv.demo";

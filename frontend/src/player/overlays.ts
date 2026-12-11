@@ -81,7 +81,7 @@ export function showNameStep() {
 
 // ---------------------------------------------------- sumaste tickets
 
-export type Earned = { n: number; shopName: string; double: boolean; kind: "scan" | "purchase" };
+export type Earned = { n: number; shopName: string; double: boolean; kind: "scan" | "purchase"; first?: boolean; together?: number; route?: number };
 
 export function showSuccess(e: Earned) {
   const count = Math.min(e.n, 5);
@@ -95,15 +95,21 @@ export function showSuccess(e: Earned) {
     <h1>¡Sumaste ${e.n} ${pl(e.n, "ticket", "tickets")}!</h1>
     <p class="sub">En ${esc(e.shopName)}.${e.double ? " Hoy valen doble." : ""}</p>
     <div class="fan">${fan}</div>
+    ${e.route ? `<div class="routeWin"><span class="orb-sm" aria-hidden="true"></span><div><b>¡Completaste la ruta!</b><span>+${e.route} tickets de regalo</span></div></div>` : ""}
+    ${e.together ? `<div class="notice ok together">${ic("people")}<div><b>¡Vinieron juntos!</b><span>+${e.together} para vos y +${e.together} para tu amigo.</span></div></div>` : ""}
     <div class="status" id="arrStatus">${arrivalStatus()}</div>
-    <div class="stack">
+    ${e.first
+      ? `<p class="muted center welcomeNote">Bienvenido a La Vuelta. Te contamos cómo funciona en tres pasos.</p>
+    <div class="stack"><button class="btn btn-primary btn-block" data-act="successTo" data-arg="onb">Seguir</button></div>`
+      : `<div class="stack">
       <button class="btn btn-primary btn-block" data-act="successTo" data-arg="sorteos">${ic("gift")}Elegí tu sorteo</button>
+      <button class="btn btn-secondary btn-block" data-act="share" data-arg="sumaste">${ic("share")}Compartir</button>
       <button class="btn btn-secondary btn-block" data-act="successTo" data-arg="stay">Listo</button>
-    </div>`;
+    </div>`}`;
   el.classList.add("open");
   document.body.classList.add("noscroll");
   haptic();
-  confetti(70, $("#success .confetti"));
+  confetti(e.route ? 150 : e.together ? 100 : 70, $("#success .confetti"));
 }
 
 export function arrivalStatus(): string {
@@ -116,7 +122,7 @@ export function arrivalStatus(): string {
 
 export function closeSuccess() {
   $("#success")!.classList.remove("open");
-  document.body.classList.remove("noscroll");
+  if (!$("#onb")?.classList.contains("open")) document.body.classList.remove("noscroll");
 }
 
 // ------------------------------------------------------------ the draw
@@ -195,8 +201,9 @@ function showResult(draws: DrawView[], onDone: () => void) {
         <p class="muted small">Mostralo en el comercio para retirarlo.</p>
       </div>
       <div class="stack">
-        <button class="btn btn-primary btn-block" data-act="resultDone">Listo</button>
+        <button class="btn btn-primary btn-block" data-act="share" data-arg="win:${esc(win.raffleId)}">${ic("share")}Compartir que gané</button>
         <a class="btn btn-secondary btn-block" href="#" data-act="verify" data-arg="${esc(win.txHash)}">${ic("verified")}Verificalo vos</a>
+        <button class="btn btn-ghost btn-block" data-act="resultDone">Listo</button>
       </div>`;
     confetti(120, $("#result .confetti"));
   } else {

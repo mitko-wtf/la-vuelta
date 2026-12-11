@@ -11,7 +11,10 @@ import {
   maxFor,
   S,
   shopBySlug,
-  shopOfTheDay,
+  routeBonus,
+  routeDone,
+  routeSize,
+  shopsOfTheDay,
   streak,
   visited,
 } from "./state";
@@ -64,7 +67,8 @@ export function renderInicio(): string {
   const inR = inRaffles();
   const draw = nextDraw();
   const best = S.raffles.filter((r) => r.mine > 0).sort((a, b) => b.mine / b.total - a.mine / a.total)[0];
-  const sod = shopOfTheDay();
+  const sods = shopsOfTheDay();
+  const size = routeSize();
   const v = visited();
   const shops = S.cfg?.shops ?? [];
   const done = shops.filter((s) => v.has(s.slug));
@@ -84,10 +88,11 @@ export function renderInicio(): string {
   }
 
   const q = S.question;
-  const ans = S.answered;
+  const answeredToday = S.info?.questionAnsweredToday === true || !!S.answered;
+  const ans = S.answered ?? { day: "", right: null, correct: "" };
   let qBody = "";
   if (!q) qBody = `<p class="muted">La pregunta de hoy no cargó. Probá en un rato.</p>`;
-  else if (ans) {
+  else if (answeredToday) {
     qBody = `<p class="qq">${esc(q.question)}</p>
       ${ans.right === true ? `<div class="notice ok">${ic("check")}<div><b>¡Bien! Era ${esc(ans.correct)}.</b><span>Sumaste 1 ticket. Mañana hay otra.</span></div></div>`
         : ans.right === false ? `<div class="notice">${ic("info")}<div><b>Era ${esc(ans.correct)}.</b><span>Esta vez no. Mañana hay otra pregunta.</span></div></div>`
@@ -103,6 +108,8 @@ export function renderInicio(): string {
     <div><p>${greeting()}</p><h1>${S.name ? esc(S.name) : "Vecino"}</h1></div>
     <button class="avatar" data-act="tab" data-arg="yo" aria-label="Tu perfil">${esc((S.name[0] || "V").toUpperCase())}</button>
   </div>
+
+  ${S.welcome ? `<div class="notice sol big welcome">${ic("gift")}<div><b>¡Sumaste +${S.welcome.n} ${pl(S.welcome.n, "ticket", "tickets")} en ${esc(S.welcome.shop)}!</b><span>${n > 0 ? "Están llegando a tu cuenta. Tardan menos de un minuto." : "Ya los tenés. Ponelos en un sorteo antes del jueves."}</span></div></div>` : ""}
 
   <section class="card kpi">
     <div class="kt"><span class="t">Tus tickets para el jueves</span><span class="tile t-sol">${ic("ticket")}</span></div>
@@ -132,16 +139,19 @@ export function renderInicio(): string {
          <button class="btn btn-dark btn-block" data-act="checkin" ${S.busy.has("checkin") || !S.info ? "disabled" : ""}>${ic("ticket")}${S.busy.has("checkin") ? "Sumando..." : "Sumá tu ticket de hoy"}</button>`}
   </section>
 
-  ${sod ? `<section class="card sod tap" data-act="shop" data-arg="${esc(sod.slug)}" role="button" tabindex="0">
+  ${sods.map((sod) => `<section class="card sod tap" data-act="shop" data-arg="${esc(sod.slug)}" role="button" tabindex="0">
     <span class="orb-sm" aria-hidden="true"></span>
     <div class="grow"><span class="eyebrow">Comercio del día</span><h3>${esc(sod.name)}</h3><p>Hoy escanear ahí vale <b>2 tickets</b>.</p></div>
     <span class="pill-x2">x2</span>
-  </section>` : ""}
+  </section>`).join("")}
 
   <section class="card tap" data-act="tab" data-arg="mapa" role="button" tabindex="0">
-    <div class="ch"><span class="tile t-cel">${ic("route")}</span><div class="grow"><h3>La vuelta del barrio</h3></div><span class="count">${done.length} de ${shops.length}</span></div>
-    <div class="segs">${shops.map((s) => `<i class="${v.has(s.slug) ? "on" : ""}" title="${esc(s.name)}"></i>`).join("")}</div>
-    <p class="muted small">${!S.info ? "Cargando tus sellos..." : missing.length === 0 ? "Pasaste por todos los comercios. Sos del barrio." : done.length === 0 ? `Pasá por cualquiera de los ${shops.length} comercios y sumá tu primer sello.` : `Vas ${done.length} de ${shops.length}. Te ${pl(missing.length, "falta", "faltan")} ${missing.slice(0, 2).map(shortName).map(esc).join(" y ")}${missing.length > 2 ? ` y ${missing.length - 2} más` : ""}.`}</p>
+    <div class="ch"><span class="tile t-cel">${ic("route")}</span><div class="grow"><h3>Ruta Villa del Parque: ${Math.min(done.length, size)} de ${size}</h3></div>${routeDone() ? `<span class="count ok">Completa</span>` : ""}</div>
+    <div class="segs">${Array.from({ length: size }, (_, i) => `<i class="${i < done.length ? "on" : ""}"></i>`).join("")}</div>
+    <p class="muted small">${!S.info ? "Cargando tus sellos..."
+      : routeDone() ? `¡Completaste la ruta de esta semana! Sumaste <b>+${routeBonus()} tickets</b>.`
+      : done.length === 0 ? `Pasá por ${size} comercios distintos esta semana y sumás <b>+${routeBonus()} tickets</b>.`
+      : `Te ${pl(size - done.length, "falta", "faltan")} ${size - done.length} ${pl(size - done.length, "comercio", "comercios")}${missing.length ? `, por ejemplo ${missing.slice(0, 2).map(shortName).map(esc).join(" o ")}` : ""}. Completala y sumás <b>+${routeBonus()} tickets</b>.`}</p>
   </section>
 
   <section class="card">
@@ -151,6 +161,7 @@ export function renderInicio(): string {
 
   <section class="card invite">
     <div class="ch"><span class="tile t-sol">${ic("people")}</span><div><h3>Invitá a un vecino</h3><p class="sub">Cuando escanee en su primer comercio, los dos suman 2 tickets.</p></div></div>
+    <p class="hint together">${ic("people")}Si vienen juntos al mismo comercio, suman uno más cada uno.</p>
     <button class="btn btn-secondary btn-block" data-act="invite">${ic("share")}Mandale tu link</button>
   </section>
   <p class="foot">Sorteo transparente. Lo podés comprobar vos.</p>`;
@@ -279,6 +290,7 @@ export function renderDetail(id: string): string {
     </div>
     <p class="muted small">${fmt(r.entrants)} ${pl(r.entrants, "vecino jugando", "vecinos jugando")}.</p>
     <div class="enter card">${enter}</div>
+    ${r.mine > 0 && !e ? `<button class="btn btn-secondary btn-block" data-act="share" data-arg="in:${esc(r.raffleId)}">${ic("share")}Compartir mi chance</button>` : ""}
     <button class="fairLink" data-act="fair">${ic("verified")}<span>¿Cómo sabemos que es justo?</span></button>
     ${r.txHash && r.txHash !== "demo" ? `<a class="pubLink" href="#" data-act="verify" data-arg="${esc(r.txHash)}">Verificado en la red pública ${ic("right")}</a>` : ""}
   </div>`;
@@ -357,7 +369,8 @@ export function renderMapa(): string {
   </div>
   <div class="legend"><span><i class="lg-on"></i>Ya tenés el sello</span><span><i class="lg-off"></i>Te falta</span><span><i class="lg-x2"></i>Doble hoy</span></div>
   <div class="card">
-    <div class="ch"><span class="tile t-cel">${ic("route")}</span><div class="grow"><h3>Tus sellos</h3></div><span class="count">${shops.filter((s) => v.has(s.slug)).length} de ${shops.length}</span></div>
+    <div class="ch"><span class="tile t-cel">${ic("route")}</span><div class="grow"><h3>Tus sellos de la ruta</h3></div><span class="count">${Math.min(v.size, routeSize())} de ${routeSize()}</span></div>
+    <p class="muted small">${routeDone() ? `Ruta completa. Sumaste +${routeBonus()} tickets esta semana.` : `${routeSize()} comercios distintos en la semana: +${routeBonus()} tickets.`}</p>
     <div class="stamps">${shops.map((s) => `<div class="stamp ${v.has(s.slug) ? "on" : ""}"><span>${v.has(s.slug) ? ic("check") : ic("shop")}</span>${esc(shortName(s))}</div>`).join("")}</div>
   </div>
   <h2 class="sec">Todos los comercios</h2>
@@ -422,7 +435,7 @@ export function renderYo(): string {
     <div class="prim"><span class="fl">Tickets para el jueves</span><span class="fv">${fmt(S.held)}</span></div>
     <div class="sec3">
       <div><span class="fl">En sorteos</span><span class="fv">${fmt(inRaffles())}</span></div>
-      <div><span class="fl">Sellos</span><span class="fv">${visited().size} de ${S.cfg?.shops.length ?? 0}</span></div>
+      <div><span class="fl">Sellos</span><span class="fv">${Math.min(visited().size, routeSize())} de ${routeSize()}</span></div>
       <div><span class="fl">Racha</span><span class="fv">${streak()}</span></div>
     </div>
     <div class="qrbox"><div id="passQr" class="qr"></div><small>Mostralo en la caja si te lo piden</small></div>
@@ -454,6 +467,7 @@ export function renderYo(): string {
 
   <h2 class="sec">Más</h2>
   <div class="card list">
+    <button class="lrow btnrow" data-act="share" data-arg="auto"><span class="tile t-sol">${ic("share")}</span><div class="t"><b>Compartir</b><small>Una imagen para tus historias, con tu código para sumar vecinos.</small></div>${ic("right")}</button>
     <button class="lrow btnrow" data-act="fair"><span class="tile t-azul">${ic("verified")}</span><div class="t"><b>Cómo funciona el sorteo</b></div>${ic("right")}</button>
     <button class="lrow btnrow" data-act="invite"><span class="tile t-sol">${ic("people")}</span><div class="t"><b>Invitá a un vecino</b><small>Los dos suman 2 tickets.</small></div>${ic("right")}</button>
     <button class="lrow btnrow" data-act="onboarding"><span class="tile t-cel">${ic("info")}</span><div class="t"><b>Ver la bienvenida</b></div>${ic("right")}</button>

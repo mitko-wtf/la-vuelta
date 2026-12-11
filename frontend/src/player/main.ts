@@ -32,9 +32,11 @@ import {
   maxFor,
   persist,
   S,
+  saveWelcome,
   shopBySlug,
   type Tab,
 } from "./state";
+import { cardCopy, renderCard, type CardSpec } from "./sharecard";
 import { $, baToday, closeSheet, confetti, esc, fmt, haptic, ic, loadScript, oddsText, openSheet, pl, push, sheetOpen, toast } from "./ui";
 
 const ONB_KEY = "lv.onboarded";
@@ -260,9 +262,19 @@ async function handleHit(hit: ScanHit) {
   return doInvite(hit.address);
 }
 
-async function afterEarn(n: number, shopName: string, double: boolean, kind: "scan" | "purchase") {
-  expect(n);
-  showSuccess({ n, shopName, double, kind });
+type Bonus = { together: number; route: number } | undefined;
+
+async function afterEarn(n: number, shopName: string, double: boolean, kind: "scan" | "purchase", bonus?: Bonus) {
+  const together = bonus?.together ?? 0;
+  const route = bonus?.route ?? 0;
+  const total = n + together + route;
+  expect(total);
+  S.lastEarn = { n: total, shop: shopName };
+  if (S.preOnb) {
+    S.welcome = { n: (S.welcome?.n ?? 0) + total, shop: shopName };
+    saveWelcome();
+  }
+  showSuccess({ n, shopName, double, kind, first: S.preOnb, together, route });
   render();
   void loadMe().then(render);
   startFastPoll();
@@ -280,7 +292,7 @@ async function doScanShop(slug: string) {
   render();
   try {
     const r = await (await api()).scanShop(slug);
-    await afterEarn(r.tickets, shop.name, !!shop.shopOfTheDay, "scan");
+    await afterEarn(r.tickets, shop.name, r.tickets > 1, "scan", r.bonus);
   } catch (e) {
     if (errStatus(e) === 409) alreadySheet(shop.name, errText(e));
     else toast(errText(e), "info");
@@ -315,7 +327,7 @@ async function doRedeem(code: string) {
     const shop = shopBySlug(r.shop);
     const inp = $<HTMLInputElement>("#codeIn");
     if (inp) inp.value = "";
-    await afterEarn(r.tickets, shop?.name ?? "el comercio", false, "purchase");
+    await afterEarn(r.tickets, shop?.name ?? "el comercio", false, "purchase", r.bonus);
   } catch (e) {
     toast(errText(e), "info");
   } finally {
@@ -374,7 +386,6 @@ async function doAnswer(i: number) {
     if (errStatus(e) === 409) S.answered = { day: baToday(), right: null, correct: "" };
     else toast(errText(e), "info");
   } finally {
-    persist("answered");
     S.busy.delete("answer");
     render();
   }
@@ -472,6 +483,14 @@ async function refreshRaffles() {
     if (r) {
       push(`¡Adentro! Tenés ${fmt(r.mine)} en "${esc(r.label)}". Tu chance: ${oddsText(r.mine, r.total)}.`);
       confetti(36);
+      if (!sheetOpen() && !document.hidden)
+        openSheet(`<span class="orb-md" aria-hidden="true"></span>
+          <h2>¡Adentro!</h2>
+          <p class="lead">Tenés ${fmt(r.mine)} ${pl(r.mine, "ticket", "tickets")} en "${esc(r.label)}". Tu chance: <b>${oddsText(r.mine, r.total)}</b>.</p>
+          <div class="stack">
+            <button class="btn btn-primary btn-block" data-act="share" data-arg="in:${esc(r.raffleId)}">${ic("share")}Compartir mi chance</button>
+            <button class="btn btn-ghost btn-block" data-act="closeSheet">Listo</button>
+          </div>`);
     }
   }
   if (entered.length) await refreshTickets();
@@ -544,6 +563,63 @@ function editName() {
   setTimeout(() => $<HTMLInputElement>("#renameIn")?.focus(), 300);
 }
 
+// ---------------------------------------------------------- share cards
+
+function specFor(arg: string): CardSpec {
+  const [kind, id] = arg.split(":");
+  const win = S.draws.find((d) => d.winner === S.address && (!id || d.raffleId === id));
+  const raffleIn = S.raffles.filter((r) => r.mine > 0).find((r) => !id || r.raffleId === id);
+  if (kind === "win" && win) return { kind: "win", prize: win.label, place: "Villa del Parque" };
+  if (kind === "in" && raffleIn) return { kind: "in", odds: oddsText(raffleIn.mine, raffleIn.total), label: raffleIn.label };
+  if (kind === "sumaste" && S.lastEarn) return { kind: "sumaste", n: S.lastEarn.n, shop: S.lastEarn.shop };
+  if (kind === "auto") {
+    if (win && Date.now() - win.at < 7 * 86400e3) return { kind: "win", prize: win.label, place: "Villa del Parque" };
+    if (raffleIn) return { kind: "in", odds: oddsText(raffleIn.mine, raffleIn.total), label: raffleIn.label };
+  }
+  return { kind: "join" };
+}
+
+let shareUrl = "";
+async function openShare(arg: string) {
+  const spec = specFor(arg);
+  const copy = cardCopy(spec);
+  openSheet(`<h2>Compartir</h2><div class="sharePrev" id="sharePrev"><i class="spin dark"></i><span>Armando tu imagen...</span></div><div id="shareBtns"></div>`, () => {
+    if (shareUrl) URL.revokeObjectURL(shareUrl);
+    shareUrl = "";
+  });
+  try {
+    const link = await (await api()).inviteLink();
+    const blob = await renderCard(spec, link);
+    const file = new File([blob], "la-vuelta.png", { type: "image/png" });
+    shareUrl = URL.createObjectURL(blob);
+    const prev = $("#sharePrev");
+    if (!prev) return;
+    prev.innerHTML = `<img src="${shareUrl}" alt="${esc(copy.title)}" id="shareImg">`;
+    const canFiles = !!navigator.canShare?.({ files: [file] });
+    (window as unknown as { __lvShare?: { file: File; text: string; link: string } }).__lvShare = { file, text: copy.share, link };
+    $("#shareBtns")!.innerHTML = `<div class="stack">
+      ${canFiles ? `<button class="btn btn-primary btn-block" data-act="shareNative">${ic("share")}Compartir</button>` : ""}
+      <a class="btn ${canFiles ? "btn-secondary" : "btn-primary"} btn-block" href="${shareUrl}" download="la-vuelta.png">Descargar la imagen</a>
+      <a class="btn btn-secondary btn-block" href="https://wa.me/?text=${encodeURIComponent(`${copy.share} ${link}`)}" target="_blank" rel="noopener">Compartir por WhatsApp</a>
+    </div>
+    <p class="muted small center">El código de la imagen invita a tus amigos. Cuando sumen su primer ticket, los dos suman 2.</p>`;
+  } catch (e) {
+    console.error("[la-vuelta] share card", e);
+    const prev = $("#sharePrev");
+    if (prev) prev.innerHTML = `<span>No pudimos armar la imagen. Probá de nuevo en un momento.</span>`;
+  }
+}
+
+async function shareNative() {
+  const s = (window as unknown as { __lvShare?: { file: File; text: string; link: string } }).__lvShare;
+  if (!s) return;
+  try {
+    await navigator.share({ files: [s.file], text: `${s.text} ${s.link}` });
+  } catch (e) {
+    if ((e as DOMException)?.name !== "AbortError") toast("No se pudo compartir. Descargá la imagen y subila vos.", "info");
+  }
+}
+
 // ------------------------------------------------------------ onboarding
 
 function openOnb() {
@@ -565,9 +641,10 @@ async function finishOnb(name: string) {
   }
   $("#onb")!.classList.remove("open");
   document.body.classList.remove("noscroll");
+  S.preOnb = false;
   setTab("inicio");
   toast(`¡Hola, ${esc(S.name)}! Ya estás adentro.`, "check");
-  await handleParams();
+  await handleParams("invite");
 }
 
 // -------------------------------------------------------------- URL params
@@ -592,24 +669,50 @@ function stashParams() {
   }
 }
 
-async function handleParams() {
-  let p: Record<string, string> | undefined = (window as unknown as { __lvParams?: Record<string, string> }).__lvParams;
+type Params = Record<string, string>;
+const W = window as unknown as { __lvParams?: Params };
+
+function readParams(): Params {
+  let p = W.__lvParams;
   try {
     p ??= JSON.parse(sessionStorage.getItem(PARAMS_KEY) ?? "null") ?? undefined;
-    sessionStorage.removeItem(PARAMS_KEY);
   } catch {
     /* ignore */
   }
-  (window as unknown as { __lvParams?: Record<string, string> }).__lvParams = undefined;
-  if (!p) return;
-  if (p.invita) await doInvite(p.invita);
-  if (p.local) {
-    setTab("escanear");
-    await doScanShop(p.local);
+  return p ?? {};
+}
+function writeParams(p: Params) {
+  W.__lvParams = Object.keys(p).length ? p : undefined;
+  try {
+    if (W.__lvParams) sessionStorage.setItem(PARAMS_KEY, JSON.stringify(p));
+    else sessionStorage.removeItem(PARAMS_KEY);
+  } catch {
+    /* ignore */
   }
-  if (p.compra) {
-    setTab("escanear");
-    await doRedeem(p.compra);
+}
+const hasEarnParams = () => {
+  const p = readParams();
+  return !!(p.compra || p.local);
+};
+
+/**
+ * "earn": cashier codes and shop stickers, redeemed right away (even before
+ * onboarding, since cashier codes expire). "invite": after onboarding.
+ */
+async function handleParams(phase: "earn" | "invite") {
+  const p = readParams();
+  if (phase === "earn") {
+    const { compra, local } = p;
+    delete p.compra;
+    delete p.local;
+    writeParams(p);
+    if (local) await doScanShop(local);
+    if (compra) await doRedeem(compra);
+  } else {
+    const { invita } = p;
+    delete p.invita;
+    writeParams(p);
+    if (invita) await doInvite(invita);
   }
 }
 
@@ -651,6 +754,10 @@ const ACT: Record<string, (arg: string, el: HTMLElement) => void> = {
   },
   successTo: (a) => {
     closeSuccess();
+    if (a === "onb") {
+      if (!$("#onb")?.classList.contains("open")) openOnb();
+      return;
+    }
     if (a === "sorteos") setTab("sorteos");
     else render();
   },
@@ -691,6 +798,8 @@ const ACT: Record<string, (arg: string, el: HTMLElement) => void> = {
   onbNext: () => onbNext(),
   onbSkip: () => showNameStep(),
   closeSheet: () => closeSheet(),
+  share: (a) => void openShare(a),
+  shareNative: () => void shareNative(),
 };
 
 function wire() {
@@ -754,7 +863,11 @@ async function boot() {
   } catch {
     /* ignore */
   }
-  if (!onboarded) openOnb();
+  // A first visit from a cashier or sticker link redeems before onboarding.
+  const earnFirst = !onboarded && hasEarnParams();
+  S.preOnb = !onboarded;
+  if (!onboarded && !earnFirst) openOnb();
+  if (earnFirst) toast("Sumando tus tickets...", "ticket");
   try {
     await loadBasics();
     if (S.name && !onboarded) {
@@ -765,6 +878,7 @@ async function boot() {
       } catch {
         /* ignore */
       }
+      S.preOnb = false;
       $("#onb")!.classList.remove("open");
       document.body.classList.remove("noscroll");
     }
@@ -790,6 +904,12 @@ async function boot2(onboarded: boolean) {
   }
   S.offline = false;
   render();
+  if (hasEarnParams()) {
+    // Cashier codes are short-lived: redeem before anything else loads.
+    await refreshTickets();
+    await handleParams("earn");
+    if (S.preOnb && !$("#success")?.classList.contains("open") && !$("#onb")?.classList.contains("open")) openOnb();
+  }
   await Promise.allSettled([refreshTickets(), loadMe(), loadRaffles(), loadQuestion()]);
   // Draws that happened before this visit are history, not a live moment.
   if (!S.seenDraws.length) {
@@ -798,7 +918,7 @@ async function boot2(onboarded: boolean) {
   }
   render();
   if (arriving() > 0) startFastPoll();
-  if (onboarded || S.name) await handleParams();
+  if (!S.preOnb) await handleParams("invite");
   checkNewDraws();
   loop();
 }

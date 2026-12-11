@@ -18,6 +18,7 @@ type State = {
   answered: string | null;
   entries: Record<string, number>;
   invited: number;
+  routeDone?: boolean;
 };
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
@@ -133,6 +134,13 @@ export const demoApi: PlayerApi = {
       history: [...S.history].reverse(),
       invitedBy: null,
       invited: S.invited,
+      questionAnsweredToday: S.answered === today(),
+      route: {
+        visited: [...new Set([...S.history, ...S.arrivals].filter((h) => h.reason === "scan" || h.reason === "purchase").map((h) => h.shop))],
+        size: 5,
+        bonus: 10,
+        completed: !!S.routeDone,
+      },
     };
   },
   async scanShop(shop: string) {
@@ -141,7 +149,16 @@ export const demoApi: PlayerApi = {
     S.scans[shop] = today();
     const n = SHOPS.find((s) => s.slug === shop)?.shopOfTheDay ? 2 : 1;
     earn(n, shop, "scan");
-    return { tickets: n };
+    // Demo: Raro café shows "vinieron juntos"; the 5th different shop completes the route.
+    const together = shop === "raro-cafe" ? 1 : 0;
+    if (together) earn(1, shop, "together");
+    const seen = new Set([...S.history, ...S.arrivals].filter((h) => h.reason === "scan" || h.reason === "purchase").map((h) => h.shop));
+    const route = seen.size >= 5 && !S.routeDone ? 10 : 0;
+    if (route) {
+      S.routeDone = true;
+      earn(10, "", "route");
+    }
+    return { tickets: n, bonus: { together, route } };
   },
   async redeemPurchase(code: string) {
     await wait(500);

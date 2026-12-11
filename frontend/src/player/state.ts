@@ -31,7 +31,14 @@ export const S = {
   rafflesLoaded: false,
   rafflesError: false,
   question: null as Question | null,
-  answered: read<Answered | null>("lv.answered", null),
+  /** Result of today's answer in this visit (whether it was answered comes from /api/me). */
+  answered: null as Answered | null,
+  /** Tickets earned from a cashier or sticker link before onboarding, shown on Inicio. */
+  welcome: readSession<{ n: number; shop: string } | null>("lv.welcome", null),
+  /** Last tickets earned in this visit, for the "Sumaste" share card. */
+  lastEarn: null as { n: number; shop: string } | null,
+  /** True while a first visit is still in onboarding. */
+  preOnb: false,
   arriving: read<Arriving | null>("lv.arriving", null),
   entering: read<Record<string, Entering>>("lv.entering", {}),
   /** raffleId -> tickets I had in it, so a past draw knows if I played. */
@@ -45,6 +52,23 @@ export const S = {
   offline: false,
 };
 
+function readSession<T>(key: string, fallback: T): T {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+export function saveWelcome() {
+  try {
+    if (S.welcome) sessionStorage.setItem("lv.welcome", JSON.stringify(S.welcome));
+    else sessionStorage.removeItem("lv.welcome");
+  } catch {
+    /* ignore */
+  }
+}
+
 function read<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -53,7 +77,7 @@ function read<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
-export function persist(key: "arriving" | "entering" | "played" | "seenDraws" | "answered") {
+export function persist(key: "arriving" | "entering" | "played" | "seenDraws") {
   try {
     localStorage.setItem("lv." + key, JSON.stringify(S[key]));
   } catch {
@@ -77,11 +101,17 @@ export const streak = () => {
   const y = new Date(Date.now() - 86400e3).toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
   return c.day === baToday() || c.day === y ? c.streak : 0;
 };
-export const shopOfTheDay = () => S.cfg?.shops.find((s) => s.shopOfTheDay) ?? null;
+/** Shops with double tickets today (can be several; set by the server). */
+export const shopsOfTheDay = () => S.cfg?.shops.filter((s) => s.shopOfTheDay) ?? [];
+/** This week's route: how many different shops complete it, and the prize. */
+export const routeSize = () => S.info?.route?.size ?? S.cfg?.routeSize ?? S.cfg?.shops.length ?? 5;
+export const routeBonus = () => S.info?.route?.bonus ?? S.cfg?.routeBonus ?? 10;
+export const routeDone = () => S.info?.route?.completed === true;
 export const shopBySlug = (slug: string) => S.cfg?.shops.find((s) => s.slug === slug) ?? null;
 
 /** Shops where the player earned tickets (scan or purchase): the route stamps. */
 export function visited(): Set<string> {
+  if (S.info?.route) return new Set(S.info.route.visited);
   const v = new Set<string>();
   for (const h of S.info?.history ?? []) if (h.shop && (h.reason === "scan" || h.reason === "purchase")) v.add(h.shop);
   for (const s of S.info?.scannedToday ?? []) v.add(s);
@@ -122,7 +152,7 @@ export async function loadTickets(): Promise<{ landed: number }> {
 }
 
 export async function loadMe() {
-  S.info = await (await api()).me();
+  S.info = (await (await api()).me()) as MeInfo;
 }
 
 export async function loadRaffles(): Promise<{ entered: string[] }> {
@@ -160,10 +190,7 @@ export async function loadQuestion() {
   } catch {
     S.question = null;
   }
-  if (S.answered && S.answered.day !== baToday()) {
-    S.answered = null;
-    persist("answered");
-  }
+  if (S.answered && S.answered.day !== baToday()) S.answered = null;
 }
 
 /** Remember tickets that are on their way. */
