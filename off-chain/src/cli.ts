@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
 
 import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 
@@ -19,6 +19,13 @@ import { createLaVueltaFromEnv, loadEnv, LaVueltaEnv, walletFromMnemonic } from 
 //   npx tsx src/cli.ts draw <raffleId>          # reveal and pay the winner
 
 const deploymentPath = (network: string) => `deployments/${network}.json`;
+
+/** Per-raffle draw secret derived from a master secret in the environment. */
+function derive(name: "RAFFLE_SECRET" | "SPONSOR_SECRET", closeTime: number, label: string): string {
+  const master = (process.env[name] ?? "").trim();
+  if (master.length < 32) throw new Error(`${name} must be set in .env.local (at least 32 characters)`);
+  return createHmac("sha256", master).update(`${closeTime}|${label}`).digest("hex");
+}
 
 function readDeployment(network: string): Deployment | null {
   const path = deploymentPath(network);
@@ -95,6 +102,23 @@ async function deploy(cap: string): Promise<void> {
   console.log(`Saved ${deploymentPath(env.network)}`);
 }
 
+/** Register a new raffle version on the existing deployment (settings unchanged). */
+async function register(): Promise<void> {
+  const env = requireEnv();
+  await send("register", await (await client(env)).registerRaffle());
+}
+
+/** Publish the scripts as reference scripts and save them into the deployment. */
+async function refscripts(): Promise<void> {
+  const env = requireEnv();
+  const laVuelta = await client(env);
+  const { built, refScripts } = await laVuelta.deployReferenceScripts();
+  await send("reference scripts", built);
+  const deployment = { ...readDeployment(env.network)!, refScripts };
+  writeFileSync(deploymentPath(env.network), JSON.stringify(deployment, null, 2) + "\n");
+  console.log(`Saved refScripts to ${deploymentPath(env.network)}`);
+}
+
 async function issue(address: string, amount: string): Promise<void> {
   const env = requireEnv();
   const laVuelta = await client(env);
@@ -109,10 +133,11 @@ async function open(label: string, closeInMinutes: string, prizeAda: string): Pr
   if (!env.sponsorMnemonic) throw new Error("Set SPONSOR_MNEMONIC in .env.local (the demo sponsor wallet)");
   const sponsorWallet = await walletFromMnemonic(env, laVuelta.provider as any, env.sponsorMnemonic);
   const sponsorKey = deserializeAddress(await sponsorWallet.getChangeAddress()).pubKeyHash;
-  const secretHex = randomBytes(32).toString("hex");
-  // In production the sponsor generates and keeps this; here the demo sponsor does.
-  const sponsorSecretHex = randomBytes(32).toString("hex");
   const closeTime = Date.now() + Number(closeInMinutes) * 60_000;
+  // Same derivation as the app server (frontend/server/api.ts), so either can draw.
+  const secretHex = derive("RAFFLE_SECRET", closeTime, label);
+  // In production the sponsor generates and keeps this; here the demo sponsor does.
+  const sponsorSecretHex = derive("SPONSOR_SECRET", closeTime, label);
   const { built, raffleId } = await laVuelta.openRaffle({
     operator: key,
     sponsor: sponsorKey,
@@ -124,13 +149,10 @@ async function open(label: string, closeInMinutes: string, prizeAda: string): Pr
     secretHex,
     prizeLovelace: BigInt(Math.round(Number(prizeAda) * 1_000_000)),
   });
-  mkdirSync(".secrets", { recursive: true });
-  writeFileSync(`.secrets/${raffleId}`, secretHex);
-  writeFileSync(`.secrets/${raffleId}.sponsor`, sponsorSecretHex);
   await built.sign({ signers: [laVuelta.wallet as any, sponsorWallet] });
   await built.submit();
   console.log(`open: ${built.txHash}`);
-  console.log(`raffle ${raffleId} closes ${new Date(closeTime).toISOString()} (secret saved in .secrets/)`);
+  console.log(`raffle ${raffleId} closes ${new Date(closeTime).toISOString()}`);
 }
 
 async function list(): Promise<void> {
@@ -146,8 +168,8 @@ async function draw(raffleId: string): Promise<void> {
   const env = requireEnv();
   const laVuelta = await client(env);
   const raffle = await laVuelta.raffle(raffleId);
-  const secretHex = readFileSync(`.secrets/${raffleId}`, "utf-8").trim();
-  const sponsorSecretHex = readFileSync(`.secrets/${raffleId}.sponsor`, "utf-8").trim();
+  const secretHex = derive("RAFFLE_SECRET", raffle.closeTime, raffle.label);
+  const sponsorSecretHex = derive("SPONSOR_SECRET", raffle.closeTime, raffle.label);
   const { built, winner } = await laVuelta.draw({
     raffle,
     secretHex,
@@ -167,6 +189,10 @@ async function main(): Promise<void> {
       return status();
     case "deploy":
       return deploy(args[0] ?? "50");
+    case "register":
+      return register();
+    case "refscripts":
+      return refscripts();
     case "issue":
       return issue(args[0]!, args[1]!);
     case "open":

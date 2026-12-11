@@ -202,6 +202,7 @@ function startTicking() {
   ticking = true;
   setInterval(() => void flush(), 4000).unref?.();
   setInterval(() => void autoSettle(), 60_000).unref?.();
+  setInterval(() => void autoSweep(), 60_000).unref?.();
 }
 
 const FUND_DAILY_CAP = Number(process.env.FUND_DAILY_CAP ?? 50);
@@ -294,25 +295,43 @@ function afterVisit(address: string, shop: string) {
 
 // ------------------------------------------------------- draws (automatic)
 
-/** Draw a closed raffle, or void it when it can't be drawn. */
+/** The demo sponsor's wallet (a real sponsor signs from its own). */
+async function sponsorWallet() {
+  const { env, laVuelta } = await backend();
+  if (!env.sponsorMnemonic) throw new Error("Set SPONSOR_MNEMONIC (demo sponsor wallet)");
+  return walletFromMnemonic(env, laVuelta.provider as any, env.sponsorMnemonic);
+}
+
+/**
+ * Settle a closed raffle in the protocol's order: the sponsor reveals its
+ * secret on-chain first, then the operator draws (or voids when nobody
+ * entered or the reveal deadline has passed). Returns what happened.
+ */
 async function settle(raffleId: string) {
   const { laVuelta, key } = await backend();
-  const raffle = await laVuelta.raffle(raffleId);
+  let raffle = await laVuelta.raffle(raffleId);
   if (raffle.total === 0 || Date.now() > raffle.revealDeadline) {
     const built = await laVuelta.voidRaffle({ raffle, operator: key });
     await built.sign();
     await built.submit();
     return { voided: true, txHash: built.txHash };
   }
+  if (raffle.sponsorReveal === null) {
+    const sponsorSecretHex = deriveSecret("SPONSOR_SECRET", raffle.closeTime, raffle.label);
+    const built = await laVuelta.revealSponsor({ raffle, sponsorSecretHex });
+    await built.sign({ signers: [laVuelta.wallet as any, await sponsorWallet()] });
+    await built.submit();
+    await waitForTx(laVuelta, built.txHash);
+    raffle = await laVuelta.raffle(raffleId);
+  }
   const secretHex = deriveSecret("RAFFLE_SECRET", raffle.closeTime, raffle.label);
-  const sponsorSecretHex = deriveSecret("SPONSOR_SECRET", raffle.closeTime, raffle.label);
+  const sponsorSecretHex = raffle.sponsorReveal!;
   // Pay the winner at the address they played from (known from issuance);
   // otherwise at the enterprise address of their key.
   const addressOf = new Map(store.issued.map((i) => [deserializeAddress(i.playerAddress).pubKeyHash, i.playerAddress]));
   const { built, winner } = await laVuelta.draw({
     raffle,
     secretHex,
-    sponsorSecretHex,
     winnerAddress: (k) => addressOf.get(k) ?? serializeAddressObj(pubKeyAddress(k), laVuelta.networkId),
   });
   await built.sign();
@@ -321,6 +340,33 @@ async function settle(raffleId: string) {
   store.draws.push({ raffleId: raffle.raffleId, label: raffle.label, winner: winnerAddress, txHash: built.txHash, at: Date.now(), total: raffle.total, secretHex, sponsorSecretHex });
   save();
   return { winner: winnerAddress, txHash: built.txHash, secretHex, sponsorSecretHex, check: winnerOf(secretHex, sponsorSecretHex, raffle.entries, raffle.total) === winner };
+}
+
+let sweeping = false;
+/**
+ * Every minute while raffles are open: sweep players' entry boxes into their
+ * raffle in one transaction (spec: EnterBatch), up to 50 boxes at a time.
+ */
+async function autoSweep() {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    const { laVuelta } = await backend();
+    for (const r of await laVuelta.raffles()) {
+      if (Date.now() > r.closeTime - 3 * 60_000) continue;
+      const boxes = (await laVuelta.entryBoxes(r.raffleId)).slice(0, 50);
+      if (boxes.length === 0) continue;
+      const { built, swept } = await laVuelta.sweep({ raffle: r, boxes });
+      await built.sign();
+      await built.submit();
+      console.log(`[la-vuelta] swept ${swept.length} entries into "${r.label}": ${built.txHash}`);
+      await waitForTx(laVuelta, built.txHash);
+    }
+  } catch (e) {
+    console.error("[la-vuelta] sweep failed", e);
+  } finally {
+    sweeping = false;
+  }
 }
 
 let settling = false;
@@ -561,7 +607,15 @@ const routes: Record<string, Handler> = {
   "GET /api/raffles": async (_req, res, url) => {
     const { laVuelta } = await backend();
     const player = url.searchParams.get("player") ?? "";
-    const raffles = (await laVuelta.raffles()).map((r) => ({
+    const open = await laVuelta.raffles();
+    const pendingOf = new Map<string, number>();
+    if (player) {
+      for (const r of open) {
+        const boxes = await laVuelta.entryBoxes(r.raffleId).catch(() => []);
+        pendingOf.set(r.raffleId, boxes.filter((b) => b.player === player).reduce((n, b) => n + b.tickets, 0));
+      }
+    }
+    const raffles = open.map((r) => ({
       raffleId: r.raffleId,
       label: r.label,
       week: r.week,
@@ -573,6 +627,9 @@ const routes: Record<string, Handler> = {
       prizeLovelace: r.prize.vesting.find((v) => v.policyId === "")?.total ?? 0n,
       sponsor: r.prize.locker,
       mine: player ? r.entries.find((e) => e.player === player)?.tickets ?? 0 : 0,
+      /** My tickets in entry boxes, waiting for the next sweep (about a minute). */
+      minePending: pendingOf.get(r.raffleId) ?? 0,
+      sponsorRevealed: r.sponsorReveal !== null,
       odds: player ? oddsOf(r, player) : 0,
       txHash: r.utxo.input.txHash,
     }));

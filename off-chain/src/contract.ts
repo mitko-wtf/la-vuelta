@@ -632,6 +632,19 @@ export class LaVuelta {
     ]);
   }
 
+  /**
+   * Register the raffle's withdraw-0 credential on its own: for a new raffle
+   * version on an existing deployment (settings stay, the raffle hash changes).
+   */
+  async registerRaffle(): Promise<BuiltTx> {
+    return this.build([
+      certificate.stakeRegistration({
+        stake: this.scripts.raffleRewardAddress,
+        witness: { plutus: this.scripts.raffle, redeemer: { data: mConStr0([]) } },
+      }),
+    ]);
+  }
+
   // ---------------------------------------------------------- tickets
 
   /** Issue `amount` tickets of `week` to `playerAddress`. Signed by the issuer. */

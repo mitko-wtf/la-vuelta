@@ -51,6 +51,9 @@ export type RaffleView = {
   entries: { player: string; tickets: number }[];
   prizeLovelace: string;
   mine: number;
+  /** My tickets waiting in entry boxes for the next sweep. */
+  minePending?: number;
+  sponsorRevealed?: boolean;
   odds: number;
   txHash: string;
 };
@@ -210,13 +213,15 @@ export async function raffles(): Promise<{ raffles: RaffleView[]; draws: DrawVie
 }
 
 /**
- * Put `amount` tickets into a raffle. Built and signed in the browser with
- * the player's own wallet; returns the transaction id.
+ * Put `amount` tickets into a raffle. The player's wallet drops them into an
+ * entry box (a cheap payment, signed in the browser); the server sweeps boxes
+ * into the raffle about once a minute, many players in one transaction. Until
+ * then they show as `minePending` in `raffles()`. Returns the transaction id.
  */
 export async function enterRaffle(raffleId: string, amount: number): Promise<string> {
   const [lv, { key }] = await Promise.all([client(), player()]);
   const raffle = await lv.raffle(raffleId);
-  const built = await lv.enter({ raffle, player: key, amount });
+  const built = await lv.createEntryBox({ raffle, player: key, amount });
   await built.sign();
   await built.submit();
   return built.txHash;
