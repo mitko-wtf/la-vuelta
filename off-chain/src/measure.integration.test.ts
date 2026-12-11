@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { inspect } from "node:util";
 
 import { config as loadDotenv } from "dotenv";
-import { deserializeAddress, MeshWallet, stringToHex, YaciProvider } from "@meshsdk/core";
+import { deserializeAddress, MeshWallet, pubKeyAddress, serializeAddressObj, stringToHex, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { commitmentOf, Deployment, hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
@@ -54,6 +54,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     const provider = new YaciProvider(indexerUrl, adminUrl);
     const backend = await freshWallet(provider, "20000");
     const sponsor = await freshWallet(provider, "10");
+    const player = await freshWallet(provider, "50");
     const network = await resolveNetwork(
       { network: "preprod", networkId: 0, provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: backend.words },
       provider,
@@ -73,32 +74,34 @@ async function freshWallet(provider: YaciProvider, ada: string) {
 
     await send(await op.deploy({ ticketIssuer: backend.key, operator: backend.key, maxTicketsPerPlayer: 50 }));
     const week = weekLabel();
-    await send(await op.issueTickets({ issuer: backend.key, playerAddress: backend.address, week, amount: 5000 }));
+    await send(await op.issueTickets({ issuer: backend.key, playerAddress: backend.address, week, amount: 9000 }));
+    await send(await op.issueTickets({ issuer: backend.key, playerAddress: player.address, week, amount: 10 }));
     const secretHex = stringToHex("measure " + Date.now());
+    const sponsorSecretHex = stringToHex("sponsor " + Date.now());
     const opened = await op.openRaffle({
       operator: backend.key,
       sponsor: sponsor.key,
-      sponsorCommitment: commitmentOf(stringToHex("sponsor " + Date.now())),
+      sponsorCommitment: commitmentOf(sponsorSecretHex),
       label: "measure",
       week,
       // Close soon: the builders' validity range ends a minute before close,
       // and the devnet's time horizon is short (a later bound is refused as
       // PastHorizon).
-      closeTime: Date.now() + 240_000,
+      closeTime: Date.now() + 230_000,
       revealDeadline: Date.now() + 600_000,
       secretHex,
       prizeLovelace: 10_000_000n,
     });
     await send(opened.built, [backend.wallet, sponsor.wallet]);
 
-    // 160 boxes for distinct made-up players, 10 tickets each.
+    // 560 boxes for distinct made-up players, 10 tickets each.
     let raffle = await op.raffle(opened.raffleId);
-    for (let batch = 0; batch < 4; batch++) {
-      const boxes = Array.from({ length: 40 }, () => ({ player: randomBytes(28).toString("hex"), amount: 10 }));
+    for (let batch = 0; batch < 8; batch++) {
+      const boxes = Array.from({ length: 70 }, () => ({ player: randomBytes(28).toString("hex"), amount: 10 }));
       await send(await op.createEntryBoxes({ raffle, boxes }));
     }
     let boxes = await op.entryBoxes(opened.raffleId);
-    expect(boxes.length).toBe(160);
+    expect(boxes.length).toBe(560);
 
     const limit = 16384;
     const results: string[] = [];
@@ -120,7 +123,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       return best;
     };
 
-    const sizes = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80];
+    const sizes = [10, 20, 40, 60, 65, 70, 75, 80];
     await probe("inline scripts", sizes);
     const refs = await op.deployReferenceScripts();
     await send(refs.built);
@@ -153,7 +156,69 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       await wait(1000);
     }
     boxes = await op.entryBoxes(opened.raffleId);
-    await probe("reference scripts", sizes);
+    await probe("reference scripts", [5, 40, 60, 70]);
+
+    // Fill the raffle with sweeps of 60 until one fails, to find the most
+    // players a raffle can hold, then measure a single Enter and the Draw.
+    const refresh = async (players: number) => {
+      for (let i = 0; i < 30; i++) {
+        raffle = await op.raffle(opened.raffleId);
+        if (raffle.entries.length >= players) return;
+        await wait(1000);
+      }
+    };
+    for (;;) {
+      boxes = await op.entryBoxes(opened.raffleId);
+      if (boxes.length === 0) break;
+      const before = raffle.entries.length;
+      try {
+        const swept = await op.sweep({ raffle, boxes: boxes.slice(0, 60) });
+        const bytes = String(swept.built.tx).length / 2;
+        const ex = swept.built.exUnits as any;
+        await send(swept.built);
+        results.push(`fill: swept ${swept.swept.length} boxes onto ${before} players: ${bytes} bytes, mem ${Number(ex.mem)}`);
+        await refresh(before + swept.swept.length);
+      } catch (e) {
+        results.push(`fill: a sweep of 60 onto ${before} players fails (${String((e as Error).message).slice(0, 160)})`);
+        // Try smaller batches until nothing fits.
+        let n = 30;
+        for (; n >= 1; n = Math.floor(n / 2)) {
+          try {
+            const swept = await op.sweep({ raffle, boxes: boxes.slice(0, n) });
+            const bytes = String(swept.built.tx).length / 2;
+            await send(swept.built);
+            results.push(`fill: swept ${n} boxes onto ${before} players: ${bytes} bytes`);
+            await refresh(before + n);
+            break;
+          } catch (e2) {
+            results.push(`fill: a sweep of ${n} onto ${before} players fails (${String((e2 as Error).message).slice(0, 120)})`);
+          }
+        }
+        if (n < 1) break;
+      }
+    }
+    results.push(`fill: the raffle holds ${raffle.entries.length} players`);
+    try {
+      const enter = await new LaVuelta({ provider, network, wallet: player.wallet, deployment }).enter({ raffle, player: player.key, amount: 10 });
+      results.push(`single Enter onto ${raffle.entries.length} players: ${String(enter.tx).length / 2} bytes, mem ${Number((enter.exUnits as any).mem)}`);
+    } catch (e) {
+      results.push(`single Enter onto ${raffle.entries.length} players fails (${String((e as Error).message).slice(0, 160)})`);
+    }
+
+    // Close, reveal, draw.
+    while (Date.now() < raffle.closeTime + 5_000) await wait(2000);
+    raffle = await op.raffle(opened.raffleId);
+    const reveal = await new LaVuelta({ provider, network, wallet: sponsor.wallet, deployment }).revealSponsor({ raffle, sponsorSecretHex });
+    results.push(`reveal with ${raffle.entries.length} players: ${String(reveal.tx).length / 2} bytes, mem ${Number((reveal.exUnits as any).mem)}, fee ${Number(reveal.fee) / 1e6} ada`);
+    await send(reveal, [sponsor.wallet]);
+    for (let i = 0; i < 30 && raffle.sponsorReveal === null; i++) {
+      await wait(1000);
+      raffle = await op.raffle(opened.raffleId);
+    }
+    const drawn = await op.draw({ raffle, secretHex, winnerAddress: (k) => serializeAddressObj(pubKeyAddress(k), 0) });
+    results.push(`draw with ${raffle.entries.length} players: ${String(drawn.built.tx).length / 2} bytes, mem ${Number((drawn.built.exUnits as any).mem)}, steps ${Number((drawn.built.exUnits as any).steps)}, fee ${Number(drawn.built.fee) / 1e6} ada`);
+    await send(drawn.built);
+    results.push("draw accepted by the ledger");
 
     console.log("[la-vuelta] sweep limits:\n" + results.map((r) => "  " + r).join("\n"));
   }, 900_000);
