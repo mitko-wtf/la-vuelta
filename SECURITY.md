@@ -35,6 +35,7 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 | F2 | Medium | A raffle could open against a missing or underfunded prize | Fixed |
 | F3 | Medium | A malformed prize bundle made the raffle undrawable while the sponsor could still cancel | Fixed |
 | F4 | Low | The operator could be its own sponsor | Fixed (trivial case only) |
+| F5 | Medium | One ticket burn or one winner payment could count for two raffle deployments | Fixed |
 
 ### F1. A draw could pay out a dust copy of the prize (high, fixed)
 
@@ -69,6 +70,19 @@ The two-party draw assumes operator and sponsor are different parties. Open did 
 Fix: Open now requires `prize.locker != VerificationKey(operator)`. This only blocks the obvious case. An operator using a second key as "sponsor" can't be detected on-chain; that stays a trust assumption (see B1 for the current backend).
 
 Test: `raffle.open_with_the_operator_as_sponsor`.
+
+### F5. One burn or one payment could count for two raffle deployments (medium, fixed)
+
+Enter checks "the transaction burns exactly `n` tickets of `week`", and Draw checks "the winner's key receives at least the prize". Both are checks on the whole transaction, so a second validator running the same check in the same transaction is satisfied by the same burn or payment (double satisfaction). Within one deployment this was already blocked (one raffle input per transaction). But the tickets script only depends on the settings parameters, so any new raffle deployment against the same settings shares the ticket policy. That is the case right now: the fixes in this review change the raffle hash, and the tickets hash stays the same, so the preprod raffle from commit `a15b37f` and a new one would accept the same tickets.
+
+- Enter: a player enters 10 tickets into an old raffle and a new raffle with one burn of 10.
+- Draw: the drawer settles an old and a new raffle with the same winner in one transaction and pays that winner once.
+
+Fix: Enter now requires that the raffle state is the only script input. Draw requires that the only script inputs are the raffle state and the one prize input. Collateral is not in `tx.inputs`, and the off-chain builders only add key-locked wallet inputs, so nothing legitimate breaks.
+
+Tests: `raffle.enter_two_deployments_with_one_burn`, `raffle.draw_two_deployments_with_one_payment`.
+
+Residual: the old preprod raffle validator does not have this check, so a transaction that enters only the old raffle is still validated by old rules. Retire the old deployment (void its raffles, let sponsors cancel) before opening raffles on the new one.
 
 ## Known limitations
 

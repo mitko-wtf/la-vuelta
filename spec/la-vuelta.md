@@ -81,10 +81,10 @@ Requires:
 A player burns `n > 0` tickets of the raffle's week and adds them to their entry.
 
 Requires:
-- exactly one raffle input in the transaction, holding its thread NFT;
+- exactly one raffle input in the transaction, holding its thread NFT, and no other script input (so the ticket burn can't be counted by a second validator that reads the same burn, such as another raffle deployment sharing the ticket policy);
 - validity range entirely before `close_time`;
 - the player signs, and the player is not the operator;
-- the transaction burns exactly `n` tickets of `week` and no other ticket names;
+- the transaction burns exactly `n` tickets of `week` and no other ticket names, and mints nothing under the raffle policy;
 - the player's new count `old + n <= max_tickets_per_player`;
 - one continuation at the same address with the same non-ada value and at least the same ada, and a datum equal to the old one except `entries` (player's count updated, or appended) and `total + n`.
 
@@ -97,7 +97,7 @@ The withdraw handler with `Draw { secret, sponsor_secret }` requires:
 - validity range entirely after `close_time`;
 - `blake2b_256(secret) == commitment`, `blake2b_256(sponsor_secret) == sponsor_commitment` and `total > 0`;
 - the thread NFT is burned;
-- exactly one input at the vesting address, whose datum equals the raffle's `prize`;
+- exactly one input at the vesting address, whose datum equals the raffle's `prize`, and no script inputs other than the raffle state and that prize;
 - the winner's key (any stake part) receives at least that prize input's full value, and at least the assets the prize datum promises (the `vesting` totals). The second check matters because anyone can pay to the vesting address with a copy of the datum and a few ada.
 
 **Winner selection.** `r = int(blake2b_256(secret ++ sponsor_secret ++ serialise(entries))) mod total`. Walk the entries in order, accumulating counts; the winner is the first player whose running total exceeds `r`. Every ticket has the same chance.

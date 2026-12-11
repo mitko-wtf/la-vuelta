@@ -112,6 +112,10 @@ validator raffle(
         and {
           // Exactly one raffle per transaction, holding its thread NFT.
           list.length(inputs_at(tx.inputs, own_credential)) == 1,
+          // And no other script input at all, so the ticket burn below can't
+          // also be counted by another validator that reads the same burn
+          // (another raffle deployment sharing the ticket policy).
+          only_script_input(tx.inputs, own_ref),
           assets.quantity_of(own_input.output.value, own_hash, d.raffle_id) == 1,
           // Entries only before close.
           is_entirely_before(tx.validity_range, d.close_time),
@@ -167,6 +171,17 @@ validator raffle(
           d.total > 0,
           // This raffle's own prize, not another raffle's.
           prize == d.prize,
+          // No other script input, so the winner's payment below can't also
+          // satisfy another validator (another raffle deployment's draw).
+          list.all(
+            tx.inputs,
+            fn(input) {
+              when input.output.address.payment_credential is {
+                VerificationKey(_) -> True
+                other -> other == credential || other == Script(vesting_hash)
+              }
+            },
+          ),
           // The computed winner receives the whole prize input, and at least
           // what the prize datum promises (a dust copy of the datum is not
           // the prize).
@@ -221,6 +236,21 @@ fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
     // lets the locker `Cancel` it, which would make the raffle undrawable.
     bundle_well_formed(p.vesting),
   }
+}
+
+/// Every input other than `own_ref` is locked by a key.
+fn only_script_input(inputs: List<Input>, own_ref: OutputReference) -> Bool {
+  list.all(
+    inputs,
+    fn(input) {
+      input.output_reference == own_ref || when
+        input.output.address.payment_credential
+      is {
+        VerificationKey(_) -> True
+        Script(_) -> False
+      }
+    },
+  )
 }
 
 /// Some output of this transaction locks `prize` at the vesting script, with
@@ -1107,4 +1137,63 @@ test open_with_the_operator_as_sponsor() fail {
   let prize = VestingDatum { ..fx.prize(), locker: VerificationKey(fx.operator) }
   let d = RaffleDatum { ..fresh(), prize: prize }
   run_open(Transaction { ..open_tx(d), extra_signatories: [fx.operator] })
+}
+
+/// F5: a second raffle deployment that shares the ticket policy (for example
+/// the preprod deployment from before this review, since the tickets script
+/// did not change) runs the same Enter check. One burn of 10 tickets must not
+/// count as an entry in both raffles.
+test enter_two_deployments_with_one_burn() fail {
+  let (before, after, tx) = first_entry()
+  let old_hash = #"01d000000000000000000000000000000000000000000000000000dd"
+  let old_state =
+    Input {
+      output_reference: fx.out_ref(6),
+      output: Output {
+        ..fx.raffle_output(before),
+        address: address.from_script(old_hash),
+        value: assets.from_lovelace(5_000_000)
+          |> assets.add(old_hash, fx.raffle_id, 1),
+      },
+    }
+  let old_next =
+    Output {
+      ..old_state.output,
+      datum: InlineDatum(after),
+    }
+  run_enter(
+    before,
+    fx.alice,
+    10,
+    Transaction {
+      ..tx,
+      inputs: [fx.raffle_input(before), old_state, fx.wallet_input(fx.alice, 5)],
+      outputs: [fx.raffle_output(after), old_next],
+    },
+  )
+}
+
+/// F5: the same on the draw side. Two raffles from different deployments with
+/// the same winner must not share one payment to that winner.
+test draw_two_deployments_with_one_payment() fail {
+  let d = fx.raffle_datum(entries(), 50)
+  let tx = draw_tx(the_winner())
+  let old_hash = #"01d000000000000000000000000000000000000000000000000000dd"
+  let old_state =
+    Input {
+      output_reference: fx.out_ref(6),
+      output: Output {
+        ..fx.raffle_output(d),
+        address: address.from_script(old_hash),
+        value: assets.from_lovelace(5_000_000)
+          |> assets.add(old_hash, fx.raffle_id, 1),
+      },
+    }
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..tx,
+      inputs: [fx.raffle_input(d), fx.prize_input(fx.prize()), old_state],
+    },
+  )
 }
