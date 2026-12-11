@@ -1,6 +1,6 @@
 # Security review
 
-Status: in progress. Internal adversarial review of the La Vuelta contracts, done before the hackathon demo. It is not an external audit.
+Status: done on 2026-12-11. Internal adversarial review of the La Vuelta contracts, done before the hackathon demo. It is not an external audit.
 
 Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-chain/lib/la_vuelta/{model,draw,utils}.ak`, how they compose with ContractsLibrary v0.2.0 (`settings_typed`, linear vesting, `authorization`, `withdraw_zero`), the transaction builders in `off-chain/src/contract.ts`, and the backend in `frontend/server/api.ts` (read only, issues described here, not changed).
 
@@ -25,7 +25,15 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 
 ## Invariants and what they rely on
 
-(filled in below)
+- **I1. Only the issuer creates tickets.** `tickets.mint` with `Issue` needs the `ticket_issuer` signature from the settings UTxO, found by the settings policy and token name, which are validator parameters. `Burn` needs every quantity negative, and mixed mint and burn fails both branches. Relies on the issuer key and the settings admin being honest. Tests: `tickets.anyone_else_issuing_tickets`, `tickets.burn_mixed_with_mint`, `tickets.issue_without_settings_reference`.
+- **I2. No entry after close, no draw before it.** Enter needs the whole validity range before `close_time`, Draw the whole range after it. A range open at the wrong end fails. Relies on the ledger checking the validity interval against the slot. Tests: `raffle.enter_range_straddling_close`, `raffle.draw_before_close`, `raffle.draw_with_an_open_ended_range`.
+- **I3. No player exceeds the cap in a raffle.** The new count for the signing key is checked against the current `max_tickets_per_player`. Per key, not per person (F12), and a lowered cap does not shrink existing entries (F11). Tests: `raffle.enter_over_the_cap`, `raffle.enter_up_to_the_cap`.
+- **I4. Entered tickets are destroyed.** Enter requires the ticket policy's mint to be exactly `[(week, -n)]`. One raffle input per transaction, and after F5 no other script input, so one burn is credited once. Tests: `raffle.enter_burning_fewer_tickets_than_claimed`, `raffle.enter_minting_other_tickets_in_the_same_tx`, `raffle.enter_two_raffles_with_one_burn`, `raffle.enter_two_deployments_with_one_burn`.
+- **I5. The result is fixed by the commitments and the entry list.** Both commitments are in the datum from Open, Enter can only change `entries` and `total`, and Draw recomputes the winner from both revealed secrets and the frozen list. Relies on at least one of operator and sponsor being honest and keeping its secret until close (F4, B1), and does not stop a party from aborting (F6). Tests: `raffle.enter_changing_the_commitment`, `raffle.draw_with_the_wrong_secret`, `raffle.draw_with_the_secrets_swapped`, `draw.winner_always_an_entrant`.
+- **I6. The prize goes only to the winner, or back to the sponsor after `recovery_time`.** Draw requires the computed winner's key to receive both the prize input's value and the promised totals (F1). The vesting validator requires the raffle's withdraw-0 to claim, and Open forces `end_time <= close_time` and `recovery_time > reveal_deadline`, and a well-formed bundle (F3). Void takes no vesting input. Tests: `raffle.draw_paying_someone_else`, `raffle.draw_paying_only_part_of_the_prize`, `raffle.draw_with_a_dust_copy_of_the_prize`, `raffle.void_that_takes_the_prize`.
+- **I7. A prize can't be claimed by a different raffle.** The prize datum must equal the raffle's `prize`, only one vesting input is allowed, and since F2 each raffle locks its own prize when it opens. Two raffles may have identical prize datums (the datum has no raffle id), but each has its own funded UTxO, and F1 stops a draw from settling for less. Tests: `raffle.draw_claiming_a_different_prize`, `raffle.draw_claiming_two_prizes`, `raffle.open_without_locking_the_prize`.
+
+Also relied on throughout: the thread NFT is unique (its name is the hash of a spent seed, and the mint must be exactly one token), it can only leave the raffle address by being burned (Enter keeps the value, Draw and Void burn exactly that one token), and no other token can be minted under the raffle policy except at Open. Tests: `raffle.open_with_a_made_up_id`, `raffle.open_minting_two_threads`, `raffle.enter_minting_a_raffle_token_on_the_side`, `raffle.draw_minting_a_new_thread_on_the_side`, `raffle.void_minting_a_new_thread_on_the_side`, `raffle.close_thread_cannot_mint`.
 
 ## Findings
 
@@ -167,4 +175,23 @@ Not changed in this review (another person is editing `frontend/`). These matter
 
 ## Known limitations
 
+- Fairness assumes operator and sponsor do not collude and keep their secrets until close. A randomness oracle would remove that assumption.
+- Either party can abort after learning the result (F6). Players then lose that week's tickets.
+- Ticket supply is only as good as the issuer and the backend's anti-cheat rules (B2, B3).
+- The preprod deployment from commit `a15b37f` uses the old raffle validator. The fixes here change the raffle hash (now `aa3bbbd7...`), so the new validator needs a new deployment and the old raffles should be retired (F5 residual). The tickets hash is unchanged.
+- Junk UTxOs sent to the raffle address without a thread NFT can never be spent. That only costs whoever sent them.
+- No external audit, no formal verification, and the integration test covers only the happy path.
+
 ## Measured limits
+
+Measured with `aiken check` budget probes in `validators/raffle.ak` (`budget_*`), where each existing player has 50 tickets and a new player appends at the end (the worst case). The probes include the cost of building the test transaction, measured separately with `budget_fixture_*` and subtracted below.
+
+| Probe | Memory (whole test) | Fixture only | Validator, approx. |
+|---|---|---|---|
+| Enter, 300 players | 9.94 M | 4.90 M | 5.0 M |
+| Enter, 450 players | 14.64 M | 7.28 M | 7.4 M |
+| Draw, 450 players | 11.18 M | not measured separately | under 11.2 M |
+
+The per-transaction limit on preprod is 14 M memory and 10 G CPU. On a real node the datum also has to be decoded from `Data` in each handler (the probes pass it typed to `spend`), so the real cost is higher than the probe; we estimate 20 to 40 percent more.
+
+Transaction size is the tighter limit. Each entry adds about 32 bytes to the datum, and Enter carries the whole new datum in its output. The raffle script is 6,070 bytes and the tickets script 1,151 bytes; the off-chain builder puts both inline in the Enter transaction. With about 1 KB of other transaction content, that leaves room for roughly **250 distinct players** per raffle (estimate, 16,384-byte limit). Publishing both scripts as reference scripts would raise that to about 450, but then the Draw budget at that size is close to the limit and must be measured on a devnet first. Until then keep raffles under about 250 distinct players, which also caps the Draw cost well inside the budget. Number of tickets per player does not matter, only the number of distinct players.
