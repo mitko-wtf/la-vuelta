@@ -36,6 +36,19 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 | F3 | Medium | A malformed prize bundle made the raffle undrawable while the sponsor could still cancel | Fixed |
 | F4 | Low | The operator could be its own sponsor | Fixed (trivial case only) |
 | F5 | Medium | One ticket burn or one winner payment could count for two raffle deployments | Fixed |
+| F6 | Medium | The last party to reveal holds a free option to abort | Accepted |
+| F7 | Medium | A raffle can be filled up with many small entries | Accepted, needs a decision |
+| F8 | Low | Anyone who sees the secrets can submit the draw | Accepted |
+| F9 | Low | The state UTxO's ada, paid by entrants, goes to whoever settles | Accepted |
+| F10 | Informational | The raffle's withdraw-0 authorises every `Script(raffle)` check in the transaction | Accepted |
+| F11 | Informational | Settings changes apply to raffles already open | Accepted |
+| F12 | Informational | Tickets are transferable, so the cap is per key, not per person | Accepted |
+| B1 | High (demo trust) | The demo backend holds both secrets, the operator key and the issuer key | Open, needs a decision |
+| B2 | High | Unauthenticated cashier and merchant endpoints mint tickets for anyone | Open |
+| B3 | Medium | New-address funding lets anyone drain the backend wallet | Open |
+| B4 | Medium | Admin endpoints are open when `ADMIN_TOKEN` is unset | Open |
+| B5 | Medium | Issue batches can be minted twice after a confirmation timeout | Open |
+| B6 | Low | The draw endpoint can only pay winners it issued tickets to | Open |
 
 ### F1. A draw could pay out a dust copy of the prize (high, fixed)
 
@@ -83,6 +96,74 @@ Fix: Enter now requires that the raffle state is the only script input. Draw req
 Tests: `raffle.enter_two_deployments_with_one_burn`, `raffle.draw_two_deployments_with_one_payment`.
 
 Residual: the old preprod raffle validator does not have this check, so a transaction that enters only the old raffle is still validated by old rules. Retire the old deployment (void its raffles, let sponsors cancel) before opening raffles on the new one.
+
+### F6. The last party to reveal holds a free option to abort (medium, accepted)
+
+Draw needs both secrets in one redeemer, so one party hands its secret to the other off-chain first. The second party then knows the winner before anything is on-chain and can choose not to reveal. Nothing can be re-drawn, so it can't pick a different winner, but it can veto this one: the raffle is voided after `reveal_deadline` and the prize goes back to the sponsor via `Cancel`. A sponsor that reveals last gets its prize back; an operator that reveals last (or that simply waits past `reveal_deadline` and voids, which Void allows even if both secrets are known) can deny a winner it dislikes. The spec already lists refusal to reveal; this is the sharper version. Mitigations, none implemented: have the sponsor publish its secret on-chain first (a separate "reveal" step into the datum) so only the operator can abort, or require a bond from each party that is lost on a void with entries. Test that shows a draw is still allowed after the deadline: `raffle.draw_after_the_reveal_deadline_is_still_allowed`.
+
+### F7. A raffle can be filled up with many small entries (medium, accepted, needs a decision)
+
+Entries live in one datum, and every Enter rewrites it. With inline scripts the Enter transaction hits the 16 KB size limit at roughly 250 distinct players (see measured limits). After that nobody new can enter, so an attacker with about 250 keys holding one ticket each can close a raffle to everyone else. With the current backend, tickets are free (one scan per shop per address per day) and addresses are free (B2, B3), so this is cheap. Options: publish the raffle validator as a reference script (roughly doubles the limit), a minimum entry size, or the one-UTxO-per-entry design from the spec's limitations.
+
+### F8. Anyone who sees the secrets can submit the draw (low, accepted)
+
+Draw requires no signature. Once a draw transaction is in the mempool, anyone can copy both secrets into their own draw. The winner is fixed, so the prize still goes to the right key, but the copier keeps the raffle state's ada and chooses the stake part of the winner's output (`paid_to_key` accepts any stake part on purpose, so winners with base addresses are paid). Tests: `raffle.draw_pays_the_winner_at_any_stake_address`, `raffle.draw_split_over_two_outputs_to_the_winner`. Requiring the operator's signature on Draw would remove this, at the cost of the sponsor not being able to draw alone.
+
+### F9. The state UTxO's ada goes to whoever settles (low, accepted)
+
+Each Enter may add ada to keep the growing datum above the minimum UTxO value (`raffle.enter_adding_ada_for_min_utxo`). Draw and Void do not say where the state's ada goes, so the settler (normally the operator) keeps it. Roughly 0.14 ada per new player. Disclose it, or refund it in a later version.
+
+### F10. Withdraw-0 authorises every `Script(raffle)` check in the transaction (informational, accepted)
+
+ContractsLibrary `is_authorized` treats any withdrawal from `Script(raffle)` as authorisation. In a Draw or Void transaction, any other contract that names `Script(raffle)` as a beneficiary, locker or owner is also authorised. Our Draw allows only one vesting input (whose datum must equal this raffle's prize) and, after F5, no other script inputs; Void allows no vesting input. So the raffle credential can't be used to unlock anything else in practice. Do not use `Script(raffle)` as a credential in any other contract. Tests: `raffle.draw_claiming_two_prizes`, `raffle.draw_with_a_second_prize_at_another_stake_address`, `raffle.void_that_takes_the_prize`.
+
+### F11. Settings changes apply to raffles already open (informational, accepted)
+
+Config is read from the settings reference input at each step, and the settings policy and token name are validator parameters (checked), so a fake settings UTxO is not accepted. After a propose and delayed apply:
+- a lower cap only affects new entries (existing counts above it stay);
+- a new operator can void open raffles (after their deadlines) and is the one excluded from entering, while the old operator key could then enter (it still can't predict the draw without the sponsor's secret);
+- a new issuer can mint tickets for the current week.
+If the settings UTxO is closed, Issue, Open, Enter and Void stop working. Draw does not read settings and still works, and sponsors can always `Cancel` after `recovery_time`, so no prize is stuck. The admin is trusted (see the threat model).
+
+### F12. Tickets are transferable, so the cap is per key (informational, accepted)
+
+Tickets are plain native assets. Anyone can move tickets between keys, and the cap of 50 is per verification key per raffle. A person with many keys can enter more than 50 tickets. The spec accepts this. Fairness per ticket is not affected: each ticket still has the same chance.
+
+## Backend findings (`frontend/server/api.ts`)
+
+Not changed in this review (another person is editing `frontend/`). These matter because the on-chain code trusts the issuer for ticket supply.
+
+### B1. The demo backend holds both secrets, the operator key and the issuer key (high for the demo's trust story, needs a decision)
+
+`POST /api/admin/open` generates both the operator secret and the sponsor secret, writes both to `off-chain/.secrets/`, and signs with both the backend wallet and the sponsor wallet (`SPONSOR_MNEMONIC`). The same backend key is the ticket issuer and the operator. So in this deployment one machine knows both secrets while entries are open, and can mint tickets to fresh keys and enter them at the last moment to steer the result. The two-party randomness in the spec only holds when the sponsor generates and keeps its own secret. This is fine for a demo if it is said plainly; it should not be presented as trustless.
+
+### B2. Unauthenticated cashier and merchant endpoints mint tickets for anyone (high)
+
+`POST /api/cashier/code` has no authentication: anyone can create a purchase code for any shop (up to 10 tickets) and redeem it with `POST /api/purchase`, as often as they like. `POST /api/merchant/award` likewise gives up to 10 tickets to any address with no authentication. Together with free addresses, ticket supply is effectively unlimited, which undoes the anti-cheat rules the issuer is trusted to enforce. Needs shop or cashier authentication (a per-shop secret, or a signed session) and rate limits.
+
+### B3. New-address funding lets anyone drain the backend wallet (medium)
+
+`enqueue` sends 5 ada with the first tickets to any address the backend has not seen. Addresses are free to generate and a free scan needs only a shop slug, so a script can drain the backend wallet at 5 ada per call. Fund only after a real purchase, or cap new-player funding per shop per day.
+
+### B4. Admin endpoints are open when `ADMIN_TOKEN` is unset (medium)
+
+`/api/admin/open` and `/api/admin/draw` only check the token if the environment variable is set. Without it, anyone can open raffles that spend the backend and sponsor wallets, or trigger draws. Fail closed when the token is missing.
+
+### B5. Issue batches can be minted twice after a confirmation timeout (medium)
+
+`flush` submits a batch, then waits up to about three minutes for confirmation. If that wait times out (or the provider errors), the batch is put back in the queue and minted again, even though the first transaction may still land. Requeue only if the submit itself failed, or check the chain for the first transaction before re-issuing. The queue is also in memory only, so a restart loses pending tickets.
+
+### B6. The draw endpoint can only pay winners it issued tickets to (low)
+
+`/api/admin/draw` looks up the winner's address in the last 2,000 issue records. A winner who received tickets by transfer, or whose record has aged out, makes the draw throw, and the raffle can only be voided after the deadline. Fall back to the enterprise address of the winner's key hash, which the validator accepts.
+
+## Off-chain builders (`off-chain/src/contract.ts`)
+
+- Winner parity: `winnerOf` and `serialiseEntries` match the validator's `draw.winner` (definite-length CBOR map, keys as byte strings, positive integers), and `draw.entries_serialise_like_off_chain` pins the encoding.
+- Validity ranges: Enter sets an upper bound at least 60 s before close (rounded down to a slot), Draw and Void set a lower bound 1 s in the past and refuse to build within 2 s of close. Both match the strict `is_entirely_before` and `is_entirely_after` checks.
+- Prize lookup: fixed as part of F1 to skip UTxOs holding less than the promised prize.
+- `openRaffle` sets `recovery_time = reveal_deadline + 1`. That is valid, but it means a late draw (after the deadline) races the sponsor's `Cancel` a millisecond later. Consider a wider gap, for example a day.
+- `enter` overestimates the minimum ada (60 bytes per entry against about 32 real), which is safe.
 
 ## Known limitations
 
