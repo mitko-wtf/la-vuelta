@@ -182,6 +182,9 @@ document.querySelectorAll<HTMLFormElement>("form.lead-form").forEach((form) => {
     else {
       payload.business = get("business");
       payload.category = get("category");
+      // Invited by another shop (?comercio=<code>): that shop gets featured.
+      const ref = new URLSearchParams(location.search).get("comercio");
+      if (ref) payload.ref = ref;
     }
     const displayName = type === "vecino" ? get("name") : get("business");
 

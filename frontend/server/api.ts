@@ -63,12 +63,20 @@ type Store = {
   issued: (Issue & { week: string; at: number; txHash?: string })[];
   /** results of past draws */
   draws: { raffleId: string; label: string; winner: string; txHash: string; at: number; total: number; secretHex?: string; sponsorSecretHex?: string }[];
+  /** player -> week of the route bonus already paid */
+  routes: Record<string, string>;
+  /** "vinimos juntos" pairs already rewarded: "addrA|addrB|day" */
+  together: string[];
+  /** shop-to-shop invites */
+  shopInvites: { code: string; from: string; name: string; contact: string; at: number; joinedAt?: number }[];
+  /** shop slug -> featured ("comercio del día") until this timestamp */
+  featured: Record<string, number>;
   /** landing page sign-ups */
   leads: { type: string; name: string; contact: string; contactType: string; barrio: string; rubro: string; source: string; lang: string; consent: boolean; at: number }[];
 };
 
 function emptyStore(): Store {
-  return { freeScans: {}, checkins: {}, questions: {}, codes: {}, funded: [], invites: {}, followers: {}, pushes: [], issued: [], draws: [], leads: [] };
+  return { freeScans: {}, checkins: {}, questions: {}, codes: {}, funded: [], invites: {}, followers: {}, pushes: [], issued: [], draws: [], leads: [], routes: {}, together: [], shopInvites: [], featured: {} };
 }
 
 function loadStore(): Store {
@@ -155,6 +163,8 @@ async function flush() {
   if (flushing || queue.length === 0) return;
   flushing = true;
   const batch = queue.splice(0, 25);
+  // Visible as "on its way" from the moment it leaves the queue.
+  inFlight = batch;
   let submitted: string | null = null;
   try {
     const { laVuelta, key } = await backend();
@@ -163,7 +173,6 @@ async function flush() {
     await built.sign();
     await built.submit();
     submitted = built.txHash;
-    inFlight = batch;
     const at = Date.now();
     for (const i of batch) store.issued.push({ ...i, week, at, txHash: built.txHash });
     store.issued = store.issued.slice(-2000);
@@ -177,6 +186,7 @@ async function flush() {
       console.error(`[la-vuelta] batch ${submitted} submitted but not confirmed yet`, e);
     } else {
       console.error("[la-vuelta] issue batch failed before submit, requeueing", e);
+      inFlight = [];
       queue.unshift(...batch);
     }
     await new Promise((r) => setTimeout(r, 5000));
@@ -213,6 +223,73 @@ function enqueue(issue: Issue) {
   }
   queue.push(issue);
   void flush();
+}
+
+// ---------------------------------------------------------------- flywheel
+
+const ROUTE_BONUS = 10;
+const TOGETHER_WINDOW_MS = 10 * 60 * 1000;
+const FEATURE_DAYS = 7;
+
+/** Shops with double tickets today: invited-shop rewards first, else the default. */
+function shopsOfTheDay(): string[] {
+  const now = Date.now();
+  const featured = Object.entries(store.featured).filter(([, until]) => until > now).map(([slug]) => slug);
+  return featured.length > 0 ? featured : SHOPS.filter((s) => s.shopOfTheDay).map((s) => s.slug);
+}
+
+/** Shop visits (scans and purchases) of a player this week, issued or queued. */
+function visitsThisWeek(address: string) {
+  const week = weekLabel();
+  return [
+    ...store.issued.filter((i) => i.week === week),
+    ...queue,
+    ...inFlight,
+  ].filter((i) => i.playerAddress === address && (i.reason === "scan" || i.reason === "purchase"));
+}
+
+/** After a shop visit: pay the route bonus once a week when every route shop is visited. */
+function maybeRouteBonus(address: string): number {
+  const week = weekLabel();
+  if (store.routes[address] === week) return 0;
+  const visited = new Set(visitsThisWeek(address).map((i) => i.shop));
+  const routeSize = Math.min(5, SHOPS.length);
+  if (visited.size < routeSize) return 0;
+  store.routes[address] = week;
+  save();
+  enqueue({ playerAddress: address, amount: ROUTE_BONUS, shop: "", reason: "route" });
+  return ROUTE_BONUS;
+}
+
+/** "Vinimos juntos": a friend (invite link, either way) visited the same shop in the last 10 minutes. */
+function maybeTogether(address: string, shop: string): number {
+  const friends = new Set<string>();
+  const mine = store.invites[address];
+  if (mine) friends.add(mine.inviter);
+  for (const [invitee, inv] of Object.entries(store.invites)) if (inv.inviter === address) friends.add(invitee);
+  if (friends.size === 0) return 0;
+  const since = Date.now() - TOGETHER_WINDOW_MS;
+  const recent = [...store.issued, ...queue, ...inFlight].filter(
+    (i) => i.shop === shop && friends.has(i.playerAddress) && (i.reason === "scan" || i.reason === "purchase") && ((i as { at?: number }).at ?? Date.now()) >= since,
+  );
+  for (const r of recent) {
+    const key = [address, r.playerAddress].sort().join("|") + "|" + today();
+    if (store.together.includes(key)) continue;
+    store.together.push(key);
+    save();
+    enqueue({ playerAddress: address, amount: 1, shop, reason: "together" as Issue["reason"] });
+    enqueue({ playerAddress: r.playerAddress, amount: 1, shop, reason: "together" as Issue["reason"] });
+    return 1;
+  }
+  return 0;
+}
+
+/** Bonuses that follow a shop visit, for the app to celebrate. */
+function afterVisit(address: string, shop: string) {
+  payInviteBonus(address);
+  const together = maybeTogether(address, shop);
+  const route = maybeRouteBonus(address);
+  return { together, route };
 }
 
 // ------------------------------------------------------- draws (automatic)
@@ -350,7 +427,9 @@ const routes: Record<string, Handler> = {
       raffleHash: s.raffleHash,
       week: weekLabel(),
       explorer: env.network === "mainnet" ? "https://cexplorer.io" : `https://${env.network}.cexplorer.io`,
-      shops: SHOPS,
+      shops: SHOPS.map((shop) => ({ ...shop, shopOfTheDay: shopsOfTheDay().includes(shop.slug) })),
+      routeSize: Math.min(5, SHOPS.length),
+      routeBonus: ROUTE_BONUS,
     });
   },
 
@@ -367,10 +446,9 @@ const routes: Record<string, Handler> = {
     store.freeScans[address]![shop] = day;
     store.followers[shop] = [...new Set([...(store.followers[shop] ?? []), address])];
     save();
-    const bonus = shopBySlug(shop)!.shopOfTheDay ? 2 : 1;
-    enqueue({ playerAddress: address, amount: bonus, shop, reason: "scan" });
-    payInviteBonus(address);
-    json(res, 200, { tickets: bonus });
+    const amount = shopsOfTheDay().includes(shop) ? 2 : 1;
+    enqueue({ playerAddress: address, amount, shop, reason: "scan" });
+    json(res, 200, { tickets: amount, bonus: afterVisit(address, shop) });
   },
 
   // Cashier creates a one-time purchase code, valid 60 seconds.
@@ -401,13 +479,14 @@ const routes: Record<string, Handler> = {
     const c = store.codes[String(code)];
     if (!validAddress(address) || !c) return json(res, 400, { error: "Código inválido" });
     if (c.used) return json(res, 409, { error: "Ese código ya se usó" });
-    if (Date.now() > c.expires) return json(res, 410, { error: "El código venció. Pedile uno nuevo al cajero." });
+    // The cashier sees 60 seconds; we accept 2 more minutes so a first-time
+    // customer who is still on the welcome screens doesn't lose it.
+    if (Date.now() > c.expires + 120_000) return json(res, 410, { error: "El código venció. Pedile uno nuevo al cajero." });
     c.used = address;
     store.followers[c.shop] = [...new Set([...(store.followers[c.shop] ?? []), address])];
     save();
     enqueue({ playerAddress: address, amount: c.tickets, shop: c.shop, reason: "purchase" });
-    payInviteBonus(address);
-    json(res, 200, { tickets: c.tickets, shop: c.shop });
+    json(res, 200, { tickets: c.tickets, shop: c.shop, bonus: afterVisit(address, c.shop) });
   },
 
   // Daily check-in streak: one ticket a day, +3 on day 7.
@@ -468,6 +547,12 @@ const routes: Record<string, Handler> = {
       scannedToday: Object.entries(store.freeScans[address] ?? {}).filter(([, d]) => d === today()).map(([s]) => s),
       history: store.issued.filter((i) => i.playerAddress === address).slice(-50).reverse(),
       questionAnsweredToday: store.questions[address] === today(),
+      route: {
+        visited: [...new Set(visitsThisWeek(address).map((i) => i.shop))],
+        size: Math.min(5, SHOPS.length),
+        bonus: ROUTE_BONUS,
+        completed: store.routes[address] === weekLabel(),
+      },
       invitedBy: store.invites[address]?.inviter ?? null,
       invited: Object.entries(store.invites).filter(([, v]) => v.inviter === address).length,
     });
@@ -523,7 +608,7 @@ const routes: Record<string, Handler> = {
     }
     const byReason: Record<string, number> = {};
     for (const i of thisWeek) byReason[i.reason] = (byReason[i.reason] ?? 0) + 1;
-    const queued = [...queue, ...inFlight].filter((i) => i.shop === shop).map((i) => ({ ...i, at: Date.now(), queued: true }));
+    const queued = queue.filter((i) => i.shop === shop).map((i) => ({ ...i, at: Date.now(), queued: true }));
     json(res, 200, {
       shop: shopBySlug(shop),
       scans: { thisWeek: thisWeek.length, lastWeek: prevWeek.length },
@@ -559,6 +644,28 @@ const routes: Record<string, Handler> = {
     const n = Math.max(1, Math.min(10, Number(tickets) || 1));
     enqueue({ playerAddress: address, amount: n, shop, reason: "manual" });
     json(res, 200, { ok: true, tickets: n });
+  },
+
+  // A shop invites another shop to the route. When it signs up through the
+  // link, the inviting shop is "comercio del día" (double tickets) for 7 days.
+  "POST /api/merchant/invite-shop": async (req, res) => {
+    const { shop, name, contact } = await body(req);
+    if (!shopBySlug(shop)) return json(res, 400, { error: "Comercio desconocido" });
+    if (!shopAuthorized(req, shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    const code = randomBytes(4).toString("hex");
+    store.shopInvites.push({ code, from: shop, name: String(name ?? "").slice(0, 80), contact: String(contact ?? "").slice(0, 120), at: Date.now() });
+    save();
+    json(res, 200, { code, link: `/landing.html?comercio=${code}#comercios` });
+  },
+
+  "GET /api/merchant/invites": async (req, res, url) => {
+    const shop = url.searchParams.get("shop") ?? "";
+    if (!shopBySlug(shop)) return json(res, 400, { error: "Comercio desconocido" });
+    if (!shopAuthorized(req, shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    json(res, 200, {
+      invites: store.shopInvites.filter((i) => i.from === shop).map(({ code, name, at, joinedAt }) => ({ code, name, at, joinedAt: joinedAt ?? null })),
+      featuredUntil: store.featured[shop] ?? null,
+    });
   },
 
   // Operator -----------------------------------------------------------------
@@ -617,6 +724,12 @@ const routes: Record<string, Handler> = {
     };
     if (!lead.contact || !lead.consent) return json(res, 400, { error: "Dejanos un contacto y aceptá que te escribamos" });
     store.leads.push(lead);
+    const ref = String(b.ref ?? b.comercio ?? "");
+    const invite = type === "comercio" && ref ? store.shopInvites.find((i) => i.code === ref && !i.joinedAt) : undefined;
+    if (invite) {
+      invite.joinedAt = Date.now();
+      store.featured[invite.from] = Math.max(store.featured[invite.from] ?? 0, Date.now()) + FEATURE_DAYS * 86400000;
+    }
     save();
     json(res, 200, { ok: true });
   },

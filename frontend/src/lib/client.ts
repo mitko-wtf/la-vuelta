@@ -37,6 +37,8 @@ export type Config = {
   week: string;
   explorer: string;
   shops: Shop[];
+  routeSize?: number;
+  routeBonus?: number;
 };
 export type RaffleView = {
   raffleId: string;
@@ -161,17 +163,23 @@ export async function me() {
     history: { amount: number; shop: string; reason: string; at: number; txHash?: string }[];
     invitedBy: string | null;
     invited: number;
+    questionAnsweredToday?: boolean;
+    /** This week's route: shops visited, size, bonus, and whether it's done. */
+    route?: { visited: string[]; size: number; bonus: number; completed: boolean };
   }>(`/api/me?address=${encodeURIComponent(address)}`);
 }
 
+/** Extra tickets that came with a visit: friends together (+1) or the completed route (+10). */
+export type VisitBonus = { together: number; route: number };
+
 export async function scanShop(shop: string) {
   const { address } = await player();
-  return api<{ tickets: number }>("/api/scan", { body: { address, shop } });
+  return api<{ tickets: number; bonus?: VisitBonus }>("/api/scan", { body: { address, shop } });
 }
 
 export async function redeemPurchase(code: string) {
   const { address } = await player();
-  return api<{ tickets: number; shop: string }>("/api/purchase", { body: { address, code } });
+  return api<{ tickets: number; shop: string; bonus?: VisitBonus }>("/api/purchase", { body: { address, code } });
 }
 
 export async function checkin() {
@@ -270,6 +278,16 @@ export const cashierCode = (shop: string, tickets: number) =>
 /** Whether a cashier code was used yet (for the "¡Listo!" screen). */
 export const cashierCodeStatus = (shop: string, code: string) =>
   api<{ used: boolean; by: string | null; tickets: number; expired: boolean }>(`/api/cashier/code?code=${encodeURIComponent(code)}`, { pin: shopPin(shop) });
+
+/** Invite another shop to the route; returns a link to send them (relative to the site). */
+export const inviteShop = (shop: string, name: string, contact: string) =>
+  api<{ code: string; link: string }>("/api/merchant/invite-shop", { body: { shop, name, contact }, pin: shopPin(shop) });
+
+export const shopInvites = (shop: string) =>
+  api<{ invites: { code: string; name: string; at: number; joinedAt: number | null }[]; featuredUntil: number | null }>(
+    `/api/merchant/invites?shop=${encodeURIComponent(shop)}`,
+    { pin: shopPin(shop) },
+  );
 
 export const sendPush = (shop: string, message: string, audience: string) =>
   api<{ ok: true; delivered: number }>("/api/merchant/push", { body: { shop, message, audience }, pin: shopPin(shop) });
