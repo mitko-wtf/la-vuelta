@@ -1021,3 +1021,79 @@ test open_with_a_script_sponsor_that_ran() {
 test open_with_close_after_reveal_deadline() fail {
   run_open(open_tx(RaffleDatum { ..fresh(), reveal_deadline: fx.close_time }))
 }
+
+// Budget probes ---------------------------------------------------------------
+// Worst case for each action with `n` distinct players already entered: a new
+// player appends at the end of the list. The reported units include building
+// the fixture, so they overestimate the validator's own cost.
+
+fn many(n: Int) -> Pairs<ByteArray, Int> {
+  list.range(1, n)
+    |> list.map(
+        fn(i) {
+          Pair(
+            bytearray.concat(
+              #"00000000000000000000000000000000000000000000000000",
+              bytearray.from_int_big_endian(i, 3),
+            ),
+            50,
+          )
+        },
+      )
+}
+
+fn enter_with(n: Int) -> Bool {
+  let before = fx.raffle_datum(many(n), 50 * n)
+  let after =
+    fx.raffle_datum(list.concat(many(n), [Pair(fx.alice, 50)]), 50 * n + 50)
+  run_enter(before, fx.alice, 50, enter_tx(before, after, fx.alice, 50))
+}
+
+fn draw_with(n: Int) -> Bool {
+  let es = many(n)
+  let d = fx.raffle_datum(es, 50 * n)
+  let w = draw.winner(fx.secret, fx.sponsor_secret, es, 50 * n)
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..draw_tx(w),
+      inputs: [fx.raffle_input(d), fx.prize_input(fx.prize())],
+    },
+  )
+}
+
+test budget_enter_100() {
+  enter_with(100)
+}
+
+test budget_enter_300() {
+  enter_with(300)
+}
+
+test budget_enter_450() {
+  enter_with(450)
+}
+
+test budget_draw_100() {
+  draw_with(100)
+}
+
+test budget_draw_450() {
+  draw_with(450)
+}
+
+fn enter_fixture_only(n: Int) -> Bool {
+  let before = fx.raffle_datum(many(n), 50 * n)
+  let after =
+    fx.raffle_datum(list.concat(many(n), [Pair(fx.alice, 50)]), 50 * n + 50)
+  let tx = enter_tx(before, after, fx.alice, 50)
+  list.length(tx.outputs) == 1 && before.total < after.total
+}
+
+test budget_fixture_450() {
+  enter_fixture_only(450)
+}
+
+test budget_fixture_300() {
+  enter_fixture_only(300)
+}
