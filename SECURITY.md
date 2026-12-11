@@ -34,6 +34,7 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 | F1 | High | A draw could pay out a dust copy of the prize | Fixed |
 | F2 | Medium | A raffle could open against a missing or underfunded prize | Fixed |
 | F3 | Medium | A malformed prize bundle made the raffle undrawable while the sponsor could still cancel | Fixed |
+| F4 | Low | The operator could be its own sponsor | Fixed (trivial case only) |
 
 ### F1. A draw could pay out a dust copy of the prize (high, fixed)
 
@@ -60,6 +61,14 @@ The linear vesting validator checks `bundle_well_formed` (assets in ascending or
 Fix: Open now requires `bundle_well_formed(prize.vesting)` (imported from ContractsLibrary, so the rule is the same one vesting uses).
 
 Test: `raffle.open_with_a_malformed_prize_bundle`.
+
+### F4. The operator could be its own sponsor (low, fixed for the trivial case)
+
+The two-party draw assumes operator and sponsor are different parties. Open did not stop the prize's `locker` from being the operator key itself, in which case one party knows both secrets while entries are open and can steer the result by entering at the last moment under other keys (it can compute the winner for any entry list).
+
+Fix: Open now requires `prize.locker != VerificationKey(operator)`. This only blocks the obvious case. An operator using a second key as "sponsor" can't be detected on-chain; that stays a trust assumption (see B1 for the current backend).
+
+Test: `raffle.open_with_the_operator_as_sponsor`.
 
 ## Known limitations
 

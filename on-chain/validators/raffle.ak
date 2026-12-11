@@ -69,7 +69,9 @@ validator raffle(
           bytearray.length(datum.commitment) == 32,
           bytearray.length(datum.sponsor_commitment) == 32,
           datum.sponsor_commitment != datum.commitment,
-          // The sponsor (the prize's locker) signs, so its commitment is its own.
+          // The sponsor (the prize's locker) signs, so its commitment is its
+          // own, and it is not the operator's key.
+          datum.prize.locker != VerificationKey(config.operator),
           authorization.is_authorized(
             datum.prize.locker,
             tx.extra_signatories,
@@ -1096,4 +1098,13 @@ test budget_fixture_450() {
 
 test budget_fixture_300() {
   enter_fixture_only(300)
+}
+
+/// F4: the two-party draw only means something if the sponsor is not the
+/// operator. A second key held by the operator can't be detected on-chain,
+/// but the trivial case can.
+test open_with_the_operator_as_sponsor() fail {
+  let prize = VestingDatum { ..fx.prize(), locker: VerificationKey(fx.operator) }
+  let d = RaffleDatum { ..fresh(), prize: prize }
+  run_open(Transaction { ..open_tx(d), extra_signatories: [fx.operator] })
 }
