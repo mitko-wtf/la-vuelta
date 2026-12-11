@@ -4,11 +4,15 @@
 
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { laVueltaApi } from "./api";
 
-const DIST = resolve(__dirname, "..", "dist");
+
+// Works both under Vite (CommonJS-style config bundle) and plain ESM (tsx).
+const HERE = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
+const DIST = resolve(HERE, "..", "dist");
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",

@@ -18,7 +18,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHmac, randomBytes, randomInt } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import {
@@ -35,9 +36,12 @@ import { createLaVueltaFromEnv, loadEnv, LaVueltaEnv, walletFromMnemonic } from 
 
 import { SHOPS, QUESTIONS, shopBySlug } from "./shops.js";
 
-const ROOT = resolve(__dirname, "..", "..");
+
+// Works both under Vite (CommonJS-style config bundle) and plain ESM (tsx).
+const HERE = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, "..", "..");
 const OFF_CHAIN = resolve(ROOT, "off-chain");
-const DATA = resolve(__dirname, "..", ".data");
+const DATA = process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : resolve(HERE, "..", ".data");
 const STORE = resolve(DATA, "store.json");
 
 // ------------------------------------------------------------------ state
@@ -461,6 +465,15 @@ function adminAuthorized(req: IncomingMessage, token: unknown): boolean {
 type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void>;
 
 const routes: Record<string, Handler> = {
+  // Health check and wake-up: a scheduled ping (GitHub Actions) keeps a free
+  // host awake and runs the background jobs right away.
+  "GET /api/tick": async (_req, res) => {
+    void flush();
+    void autoSweep();
+    void autoSettle();
+    json(res, 200, { ok: true, queue: queue.length, at: Date.now() });
+  },
+
   "GET /api/config": async (_req, res) => {
     const { env, deployment } = await backend();
     const s = deriveScripts(deployment, env.networkId);

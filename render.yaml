@@ -1,0 +1,35 @@
+# Render Blueprint for the hosted La Vuelta demo (free tier).
+# New > Blueprint > pick this repo. Fill the secret env vars in the dashboard
+# (copy them from your local off-chain/.env.local; never commit them).
+services:
+  - type: web
+    name: la-vuelta
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: >-
+      cd off-chain && npm ci --no-audit --no-fund && npm run build &&
+      cd ../frontend && npm ci --no-audit --no-fund && npm run build
+    startCommand: cd frontend && npm run start
+    healthCheckPath: /api/tick
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CARDANO_NETWORK
+        value: preprod
+      - key: DATA_DIR
+        value: /tmp/la-vuelta-data
+      - key: DEMETER_API_KEY
+        sync: false
+      - key: MNEMONIC
+        sync: false
+      - key: SPONSOR_MNEMONIC
+        sync: false
+      - key: RAFFLE_SECRET
+        sync: false
+      - key: SPONSOR_SECRET
+        sync: false
+      - key: SHOP_PINS
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false

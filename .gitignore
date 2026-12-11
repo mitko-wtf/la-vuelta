@@ -29,7 +29,7 @@ devnet/.yaci-devnet.log
 devnet/logs/
 devnet/yaci-cli.history
 # Generated blueprints (rebuilt by just build)
-blueprint/plutus.json
+# blueprint/plutus.json is committed so hosts can build without Aiken
 on-chain/plutus.json
 
 # Raffle secrets (never commit)
