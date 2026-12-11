@@ -1,0 +1,131 @@
+# La Vuelta protocol specification
+
+> Status: draft for the Cardano DevX Hackathon 2026. This document defines what the contracts do. The on-chain code (`on-chain/`) and transaction builders (`off-chain/`) are correct insofar as they match it.
+
+## 1. Summary
+
+La Vuelta is a neighbourhood passport game. Players earn **tickets** at participating shops. **Sponsors** lock prizes on-chain. Each **raffle** collects tickets from players until it closes, then a **commit-reveal draw** picks a winner, and the contract pays the prize straight to that winner.
+
+Two contracts of our own, plus two from ContractsLibrary used unchanged:
+
+| Component | Source | Role |
+|---|---|---|
+| `settings` | ContractsLibrary `settings_typed` (used as is) | One shared configuration UTxO: ticket issuer key, operator key, ticket cap per player per raffle. |
+| `vesting` | ContractsLibrary linear vesting (used as is) | Holds each sponsor's prize. The beneficiary is the raffle script, and the sponsor can recover the prize if the raffle is never drawn. |
+| `tickets` | ours | Minting policy for tickets. Only the issuer can create them, and anyone can burn their own. |
+| `raffle` | ours | One state UTxO per raffle: entries, close time, commitment. Validates entering, drawing and voiding, and authorises the prize claim. |
+
+## 2. Roles
+
+- **Player.** Holds tickets in their own wallet and enters them into raffles. Identified by a verification key hash.
+- **Ticket issuer.** The La Vuelta backend key that mints tickets after a shop confirms a scan or a purchase. Anti-cheat rules (location, cashier confirmation, one free ticket per shop per day) are enforced off-chain before the issuer signs.
+- **Operator.** Opens raffles, publishes the commitment, reveals the secret at draw time and voids raffles that can't be drawn.
+- **Sponsor.** Locks a prize in a vesting UTxO whose beneficiary is the raffle script, and can recover it after `recovery_time` if no draw happened.
+- **Applier / proposer.** The settings roles from ContractsLibrary. Configuration changes go through the settings propose and delayed-apply flow.
+
+## 3. State
+
+### 3.1 Settings value
+
+The settings UTxO's `current` field holds:
+
+```
+SettingsValue { config: Config }
+Config {
+  ticket_issuer: VerificationKeyHash,
+  operator: VerificationKeyHash,
+  max_tickets_per_player: Int,   // per raffle, 50 at launch
+}
+```
+
+The settings UTxO is a ContractsLibrary `settings_typed` instance (NFT name `settings`). `SettingsValue` is a single-field constructor, which is exactly the shape `settings_typed` admits. Our validators read it as a reference input through the library's `get_settings_datum`, with the settings policy passed as a validator parameter. A positive cap is checked off-chain before launch.
+
+### 3.2 Tickets
+
+Native assets under the `tickets` policy. The asset name is the **week label** (for example `2026-W50`). A raffle only accepts tickets of its own week, so unused tickets stop being useful when the week ends.
+
+### 3.3 Raffle state UTxO
+
+Lives at the raffle script address and holds exactly one **raffle thread NFT** under the raffle policy. Its inline datum:
+
+| Field | Meaning |
+|---|---|
+| `raffle_id` | Asset name of the thread NFT. Unique per raffle (derived from a spent seed input). |
+| `label` | Short human label shown in apps, e.g. "Noche de vermut para 6". Not used in validation. |
+| `week` | Ticket asset name this raffle accepts. |
+| `close_time` | POSIX ms. Entries must be fully before it, draws fully after it. |
+| `reveal_deadline` | POSIX ms, after `close_time`. If no draw by then, the operator may void. |
+| `commitment` | `blake2b_256(secret)`, published before any entry. |
+| `prize` | The exact `VestingDatum` of the prize UTxO this raffle pays out. |
+| `entries` | Ordered list of `(player, tickets)`, in order of first entry. |
+| `total` | Sum of all tickets entered. |
+
+## 4. Transactions
+
+### 4.1 Open a raffle
+
+Mints one thread NFT and creates the raffle state UTxO. Usually the sponsor's prize lock goes in the same transaction.
+
+Requires:
+- the operator (from settings) signs;
+- exactly one token minted under the raffle policy, named `blake2b_256(serialise(seed))`, where `seed` is the output reference named in the `Open { seed }` redeemer and must be spent by the transaction;
+- one output at the raffle address holding that NFT, with `entries = []`, `total = 0`, a 32-byte `commitment` and `close_time < reveal_deadline`;
+- the `prize` is payable by this raffle: `beneficiary = Script(raffle)`, `end_time <= close_time` (fully vested by the draw) and `recovery_time > reveal_deadline` (the sponsor can't take it back while a draw is still allowed).
+
+### 4.2 Enter
+
+A player burns `n > 0` tickets of the raffle's week and adds them to their entry.
+
+Requires:
+- exactly one raffle input in the transaction, holding its thread NFT;
+- validity range entirely before `close_time`;
+- the player signs, and the player is not the operator;
+- the transaction burns exactly `n` tickets of `week` and no other ticket names;
+- the player's new count `old + n <= max_tickets_per_player`;
+- one continuation at the same address with the same non-ada value and at least the same ada, and a datum equal to the old one except `entries` (player's count updated, or appended) and `total + n`.
+
+### 4.3 Draw
+
+Spends the raffle state and the prize. The raffle spend delegates to the raffle's **withdraw-0** handler (ContractsLibrary pluggable authorisation), which is also what satisfies the vesting `beneficiary = Script(raffle)` check.
+
+The withdraw handler with `Draw { secret }` requires:
+- exactly one raffle input, with its thread NFT;
+- validity range entirely after `close_time`;
+- `blake2b_256(secret) == commitment` and `total > 0`;
+- the thread NFT is burned;
+- exactly one input at the vesting address, whose datum equals the raffle's `prize`;
+- the winner's key receives at least that prize input's full value.
+
+**Winner selection.** `r = int(blake2b_256(secret ++ serialise(entries))) mod total`. Walk the entries in order, accumulating counts; the winner is the first player whose running total exceeds `r`. Every ticket has the same chance.
+
+### 4.4 Void
+
+For a raffle that can't be drawn. The withdraw handler with `Void` requires:
+- exactly one raffle input, with its thread NFT;
+- the operator signs;
+- either `total == 0` and the validity range is entirely after `close_time`, or the validity range is entirely after `reveal_deadline`;
+- the thread NFT is burned;
+- no input at the vesting address (the prize stays locked for the sponsor to recover through vesting `Cancel` after `recovery_time`).
+
+### 4.5 Issue and burn tickets
+
+- **Issue:** the ticket issuer (from settings) signs and every quantity minted under the policy is positive.
+- **Burn:** every quantity under the policy is negative. Anyone can burn tickets they hold.
+
+## 5. Invariants
+
+- **I1.** Only the issuer creates tickets.
+- **I2.** No entry after `close_time`, and no draw before it.
+- **I3.** No player exceeds the cap in a raffle.
+- **I4.** Entered tickets are destroyed, so they can't be entered twice.
+- **I5.** The draw result is fixed by the commitment and the entry list. Nobody can change it at draw time.
+- **I6.** The prize can only go to the computed winner, or back to the sponsor after `recovery_time` if no draw happened.
+- **I7.** A prize can't be claimed by a different raffle, because its datum must equal that raffle's `prize`, and only one vesting input is allowed per draw.
+
+## 6. Known limitations (honest list)
+
+- **The operator knows the secret before the draw.** In principle they could enter tickets under another key to steer the result. The operator's own key is barred from entering. Planned fixes: the sponsor also commits a secret and both are combined, or a randomness oracle (Charli3, Orcfax).
+- **The operator can refuse to reveal.** They gain nothing from it: the raffle is voided and the prize goes back to the sponsor. Players lose their entered tickets for that week.
+- **Ticket issuing is trusted.** On-chain we only check the issuer's signature. Anti-cheat (location, cashier one-time codes, limits per day) is enforced by the backend before signing.
+- **Scale.** Entries live in one datum, so a raffle tops out at a few hundred distinct players per week. Enough for one barrio. The next step is one UTxO per entry, with a Merkle root fixed at close.
+- **Legal.** Argentine promotions must allow free participation ("sin obligación de compra"). The free daily ticket per shop is that route, and it's off-chain policy.

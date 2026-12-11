@@ -1,0 +1,641 @@
+//// Raffle validator. See `spec/la-vuelta.md` §3.3 and §4.1 to §4.4.
+////
+//// One multivalidator with four handlers sharing one script hash:
+//// - `mint`: the raffle thread NFT (open a raffle, burn it when settled);
+//// - `spend`: the raffle state UTxO (players enter, or settle via withdraw);
+//// - `withdraw`: the withdraw-0 handler that validates a draw or a void. Its
+////   presence is also what satisfies the prize's vesting beneficiary
+////   (`Script(raffle)`, ContractsLibrary pluggable authorization);
+//// - `publish`: lets the withdraw-0 credential be registered once.
+
+use aiken/cbor
+use aiken/collection/dict
+use aiken/collection/list
+use aiken/collection/pairs
+use aiken/crypto.{ScriptHash, blake2b_256}
+use aiken/interval.{is_entirely_after, is_entirely_before}
+use aiken/primitive/bytearray
+use cardano/address.{Credential, Script, VerificationKey}
+use cardano/assets.{AssetName, PolicyId}
+use cardano/certificate.{Certificate}
+use cardano/transaction.{
+  InlineDatum, Input, Output, OutputReference, Transaction, find_input,
+}
+use contracts_library/vesting/types.{VestingDatum}
+use contracts_library/withdraw_zero.{accept_registration}
+use la_vuelta/draw
+use la_vuelta/fixtures as fx
+use la_vuelta/model.{
+  CloseThread, Draw, Enter, Open, RaffleDatum, RaffleMint, RaffleSpend,
+  RaffleWithdraw, Settle, Void,
+}
+use la_vuelta/utils.{
+  add_entry, inputs_at, outputs_at, paid_to_key, read_config, value_covers,
+}
+
+validator raffle(
+  settings_policy: PolicyId,
+  settings_token_name: AssetName,
+  ticket_policy: PolicyId,
+  vesting_hash: ScriptHash,
+) {
+  mint(redeemer: RaffleMint, own_policy: PolicyId, tx: Transaction) {
+    let minted = assets.tokens(tx.mint, own_policy) |> dict.to_pairs
+    when redeemer is {
+      Open { seed } -> {
+        let config = read_config(tx, settings_policy, settings_token_name)
+        expect [Pair(name, 1)] = minted
+        // Unique name: derived from a seed input this transaction spends.
+        expect Some(_) = find_input(tx.inputs, seed)
+        expect name == blake2b_256(cbor.serialise(seed))
+        // The NFT goes to a fresh, well-formed raffle state at our address.
+        expect [state] = outputs_at(tx.outputs, Script(own_policy))
+        expect InlineDatum(raw) = state.datum
+        expect datum: RaffleDatum = raw
+        and {
+          list.has(tx.extra_signatories, config.operator),
+          assets.without_lovelace(state.value) == assets.from_asset(
+            own_policy,
+            name,
+            1,
+          ),
+          state.reference_script == None,
+          datum.raffle_id == name,
+          datum.entries == [],
+          datum.total == 0,
+          bytearray.length(datum.commitment) == 32,
+          datum.close_time < datum.reveal_deadline,
+          prize_payable_by(datum, own_policy),
+        }
+      }
+      CloseThread -> {
+        expect minted != []
+        list.all(minted, fn(Pair(_, quantity)) { quantity < 0 })
+      }
+    }
+  }
+
+  spend(
+    datum: Option<RaffleDatum>,
+    redeemer: RaffleSpend,
+    own_ref: OutputReference,
+    tx: Transaction,
+  ) {
+    expect Some(d) = datum
+    expect Some(own_input) = find_input(tx.inputs, own_ref)
+    let own_credential = own_input.output.address.payment_credential
+    expect Script(own_hash) = own_credential
+    when redeemer is {
+      Enter { player, amount } -> {
+        let config = read_config(tx, settings_policy, settings_token_name)
+        let (entries, count) = add_entry(d.entries, player, amount)
+        expect [continuation] = outputs_at(tx.outputs, own_credential)
+        expect InlineDatum(raw) = continuation.datum
+        expect next: RaffleDatum = raw
+        and {
+          // Exactly one raffle per transaction, holding its thread NFT.
+          list.length(inputs_at(tx.inputs, own_credential)) == 1,
+          assets.quantity_of(own_input.output.value, own_hash, d.raffle_id) == 1,
+          // Entries only before close.
+          is_entirely_before(tx.validity_range, d.close_time),
+          // The player signs and is not the operator.
+          list.has(tx.extra_signatories, player),
+          player != config.operator,
+          // Exactly `amount` tickets of this raffle's week are burned.
+          amount > 0,
+          (assets.tokens(tx.mint, ticket_policy) |> dict.to_pairs) == [
+            Pair(d.week, -amount),
+          ],
+          (assets.tokens(tx.mint, own_hash) |> dict.to_pairs) == [],
+          // Cap per player per raffle.
+          count <= config.max_tickets_per_player,
+          // The state continues with only entries and total changed.
+          continuation.address == own_input.output.address,
+          continuation.reference_script == None,
+          assets.without_lovelace(continuation.value) == assets.without_lovelace(
+            own_input.output.value,
+          ),
+          assets.lovelace_of(continuation.value) >= assets.lovelace_of(
+            own_input.output.value,
+          ),
+          next == RaffleDatum { ..d, entries: entries, total: d.total + amount },
+        }
+      }
+      // Draw or void: the withdraw-0 handler below must run and approve.
+      Settle -> pairs.has_key(tx.withdrawals, own_credential)
+    }
+  }
+
+  withdraw(redeemer: RaffleWithdraw, credential: Credential, tx: Transaction) {
+    expect Script(own_hash) = credential
+    // Exactly one raffle state is settled, and its thread NFT is burned.
+    expect [state] = inputs_at(tx.inputs, credential)
+    expect InlineDatum(raw) = state.output.datum
+    expect d: RaffleDatum = raw
+    expect assets.quantity_of(state.output.value, own_hash, d.raffle_id) == 1
+    expect
+      (assets.tokens(tx.mint, own_hash) |> dict.to_pairs) == [
+        Pair(d.raffle_id, -1),
+      ]
+    let prize_inputs = inputs_at(tx.inputs, Script(vesting_hash))
+    when redeemer is {
+      Draw { secret } -> {
+        expect [prize_input] = prize_inputs
+        expect InlineDatum(prize_raw) = prize_input.output.datum
+        expect prize: VestingDatum = prize_raw
+        and {
+          is_entirely_after(tx.validity_range, d.close_time),
+          blake2b_256(secret) == d.commitment,
+          d.total > 0,
+          // This raffle's own prize, not another raffle's.
+          prize == d.prize,
+          // The computed winner receives the whole prize.
+          value_covers(
+            paid_to_key(tx.outputs, draw.winner(secret, d.entries, d.total)),
+            prize_input.output.value,
+          ),
+        }
+      }
+      Void -> {
+        let config = read_config(tx, settings_policy, settings_token_name)
+        and {
+          list.has(tx.extra_signatories, config.operator),
+          // The prize is not touched: the sponsor recovers it via vesting.
+          prize_inputs == [],
+          or {
+            d.total == 0 && is_entirely_after(tx.validity_range, d.close_time),
+            is_entirely_after(tx.validity_range, d.reveal_deadline),
+          },
+        }
+      }
+    }
+  }
+
+  publish(_redeemer: Data, certificate: Certificate, _tx: Transaction) {
+    accept_registration(certificate)
+  }
+
+  else(_) {
+    fail
+  }
+}
+
+/// A raffle can only be opened with a prize that this raffle script can claim
+/// once it closes, and that the sponsor cannot take back while a draw is still
+/// allowed.
+fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
+  let p = datum.prize
+  and {
+    p.beneficiary == Script(own_policy),
+    p.start_time < p.end_time,
+    p.end_time <= datum.close_time,
+    p.recovery_time > datum.reveal_deadline,
+  }
+}
+
+// ---------------------------------- tests -----------------------------------
+// Each attack test mirrors a valid transaction with one thing changed.
+
+
+fn enter_tx(
+  before: RaffleDatum,
+  after: RaffleDatum,
+  player: ByteArray,
+  burned: Int,
+) -> Transaction {
+  Transaction {
+    ..fx.base_tx(),
+    inputs: [fx.raffle_input(before), fx.wallet_input(player, 5)],
+    outputs: [fx.raffle_output(after)],
+    mint: assets.from_asset(fx.ticket_policy, fx.week, -burned),
+    extra_signatories: [player],
+    validity_range: fx.before_close(),
+  }
+}
+
+fn run_enter(
+  before: RaffleDatum,
+  player: ByteArray,
+  amount: Int,
+  tx: Transaction,
+) -> Bool {
+  raffle.spend(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Some(before),
+    Enter { player, amount },
+    fx.out_ref(0),
+    tx,
+  )
+}
+
+test enter_first_entry() {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_adds_to_existing_entry() {
+  let before = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  let after = fx.raffle_datum([Pair(fx.alice, 30), Pair(fx.bob, 5)], 35)
+  run_enter(before, fx.alice, 20, enter_tx(before, after, fx.alice, 20))
+}
+
+test enter_up_to_the_cap() {
+  let before = fx.raffle_datum([Pair(fx.alice, 40)], 40)
+  let after = fx.raffle_datum([Pair(fx.alice, 50)], 50)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_over_the_cap() fail {
+  let before = fx.raffle_datum([Pair(fx.alice, 45)], 45)
+  let after = fx.raffle_datum([Pair(fx.alice, 55)], 55)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_after_close() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx =
+    Transaction {
+      ..enter_tx(before, after, fx.alice, 10),
+      validity_range: fx.after_close(),
+    }
+  run_enter(before, fx.alice, 10, tx)
+}
+
+test enter_range_straddling_close() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx =
+    Transaction {
+      ..enter_tx(before, after, fx.alice, 10),
+      validity_range: interval.between(1000, fx.close_time + 10),
+    }
+  run_enter(before, fx.alice, 10, tx)
+}
+
+test enter_without_burning_tickets() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx = Transaction { ..enter_tx(before, after, fx.alice, 10), mint: assets.zero }
+  run_enter(before, fx.alice, 10, tx)
+}
+
+test enter_burning_fewer_tickets_than_claimed() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 3))
+}
+
+test enter_with_last_weeks_tickets() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx =
+    Transaction {
+      ..enter_tx(before, after, fx.alice, 10),
+      mint: assets.from_asset(fx.ticket_policy, "2026-W49", -10),
+    }
+  run_enter(before, fx.alice, 10, tx)
+}
+
+test enter_without_player_signature() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx =
+    Transaction {
+      ..enter_tx(before, after, fx.alice, 10),
+      extra_signatories: [fx.bob],
+    }
+  run_enter(before, fx.alice, 10, tx)
+}
+
+test enter_by_operator() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.operator, 10)], 10)
+  run_enter(before, fx.operator, 10, enter_tx(before, after, fx.operator, 10))
+}
+
+test enter_inflating_the_total() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 99)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_rewriting_another_players_entry() fail {
+  let before = fx.raffle_datum([Pair(fx.bob, 20)], 20)
+  let after = fx.raffle_datum([Pair(fx.bob, 1), Pair(fx.alice, 10)], 11)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_changing_the_commitment() fail {
+  let before = fx.raffle_datum([], 0)
+  let after =
+    RaffleDatum {
+      ..fx.raffle_datum([Pair(fx.alice, 10)], 10),
+      commitment: blake2b_256("another secret"),
+    }
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test enter_taking_the_thread_nft() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx = enter_tx(before, after, fx.alice, 10)
+  let stripped =
+    Output { ..fx.raffle_output(after), value: assets.from_lovelace(5_000_000) }
+  run_enter(before, fx.alice, 10, Transaction { ..tx, outputs: [stripped] })
+}
+
+// Draw ------------------------------------------------------------------------
+
+fn entries() -> Pairs<ByteArray, Int> {
+  [Pair(fx.alice, 30), Pair(fx.bob, 20)]
+}
+
+fn draw_tx(pay_to: ByteArray) -> Transaction {
+  let d = fx.raffle_datum(entries(), 50)
+  Transaction {
+    ..fx.base_tx(),
+    inputs: [
+      fx.raffle_input(d),
+      fx.prize_input(fx.prize()),
+      fx.wallet_input(fx.operator, 5),
+    ],
+    outputs: [fx.pay_to(pay_to, 100_000_000)],
+    mint: assets.from_asset(fx.raffle_hash, fx.raffle_id, -1),
+    withdrawals: [Pair(Script(fx.raffle_hash), 0)],
+    extra_signatories: [fx.operator],
+    validity_range: fx.after_close(),
+  }
+}
+
+fn run_draw(secret: ByteArray, tx: Transaction) -> Bool {
+  raffle.withdraw(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Draw { secret },
+    Script(fx.raffle_hash),
+    tx,
+  )
+}
+
+fn the_winner() -> ByteArray {
+  draw.winner(fx.secret, entries(), 50)
+}
+
+fn the_loser() -> ByteArray {
+  if the_winner() == fx.alice {
+    fx.bob
+  } else {
+    fx.alice
+  }
+}
+
+test draw_pays_the_winner() {
+  run_draw(fx.secret, draw_tx(the_winner()))
+}
+
+test draw_spend_needs_the_withdraw_handler() {
+  let d = fx.raffle_datum(entries(), 50)
+  raffle.spend(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Some(d),
+    Settle,
+    fx.out_ref(0),
+    draw_tx(the_winner()),
+  )
+}
+
+test settle_without_the_withdraw_handler() fail {
+  let d = fx.raffle_datum(entries(), 50)
+  raffle.spend(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Some(d),
+    Settle,
+    fx.out_ref(0),
+    Transaction { ..draw_tx(the_winner()), withdrawals: [] },
+  )
+}
+
+test draw_paying_someone_else() fail {
+  run_draw(fx.secret, draw_tx(the_loser()))
+}
+
+test draw_paying_only_part_of_the_prize() fail {
+  let tx = draw_tx(the_winner())
+  run_draw(
+    fx.secret,
+    Transaction { ..tx, outputs: [fx.pay_to(the_winner(), 60_000_000)] },
+  )
+}
+
+test draw_with_the_wrong_secret() fail {
+  run_draw("not the committed secret", draw_tx(the_winner()))
+}
+
+test draw_before_close() fail {
+  let tx = draw_tx(the_winner())
+  run_draw(fx.secret, Transaction { ..tx, validity_range: fx.before_close() })
+}
+
+test draw_without_burning_the_thread_nft() fail {
+  let tx = draw_tx(the_winner())
+  run_draw(fx.secret, Transaction { ..tx, mint: assets.zero })
+}
+
+test draw_claiming_a_different_prize() fail {
+  let other = VestingDatum { ..fx.prize(), recovery_time: 99_999 }
+  let tx = draw_tx(the_winner())
+  let d = fx.raffle_datum(entries(), 50)
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..tx,
+      inputs: [
+        fx.raffle_input(d),
+        fx.prize_input(other),
+        fx.wallet_input(fx.operator, 5),
+      ],
+    },
+  )
+}
+
+test draw_claiming_two_prizes() fail {
+  let tx = draw_tx(the_winner())
+  let d = fx.raffle_datum(entries(), 50)
+  let second = Input { ..fx.prize_input(fx.prize()), output_reference: fx.out_ref(2) }
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..tx,
+      inputs: [fx.raffle_input(d), fx.prize_input(fx.prize()), second],
+    },
+  )
+}
+
+test draw_with_no_entries() fail {
+  let d = fx.raffle_datum([], 0)
+  let tx = draw_tx(fx.alice)
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..tx,
+      inputs: [fx.raffle_input(d), fx.prize_input(fx.prize())],
+    },
+  )
+}
+
+// Void ------------------------------------------------------------------------
+
+fn void_tx(d: RaffleDatum, range: interval.Interval) -> Transaction {
+  Transaction {
+    ..fx.base_tx(),
+    inputs: [fx.raffle_input(d), fx.wallet_input(fx.operator, 5)],
+    mint: assets.from_asset(fx.raffle_hash, fx.raffle_id, -1),
+    withdrawals: [Pair(Script(fx.raffle_hash), 0)],
+    extra_signatories: [fx.operator],
+    validity_range: range,
+  }
+}
+
+fn run_void(tx: Transaction) -> Bool {
+  raffle.withdraw(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Void,
+    Script(fx.raffle_hash),
+    tx,
+  )
+}
+
+test void_empty_raffle_after_close() {
+  run_void(void_tx(fx.raffle_datum([], 0), fx.after_close()))
+}
+
+test void_raffle_with_entries_after_reveal_deadline() {
+  run_void(void_tx(fx.raffle_datum(entries(), 50), fx.after_deadline()))
+}
+
+test void_raffle_with_entries_before_reveal_deadline() fail {
+  run_void(void_tx(fx.raffle_datum(entries(), 50), fx.after_close()))
+}
+
+test void_empty_raffle_before_close() fail {
+  run_void(void_tx(fx.raffle_datum([], 0), fx.before_close()))
+}
+
+test void_without_operator_signature() fail {
+  let tx = void_tx(fx.raffle_datum([], 0), fx.after_close())
+  run_void(Transaction { ..tx, extra_signatories: [fx.alice] })
+}
+
+test void_that_takes_the_prize() fail {
+  let d = fx.raffle_datum([], 0)
+  let tx = void_tx(d, fx.after_close())
+  run_void(
+    Transaction {
+      ..tx,
+      inputs: [fx.raffle_input(d), fx.prize_input(fx.prize())],
+      outputs: [fx.pay_to(fx.operator, 100_000_000)],
+    },
+  )
+}
+
+// Open ------------------------------------------------------------------------
+
+fn seed() -> Input {
+  fx.wallet_input(fx.operator, 7)
+}
+
+fn opened_id() -> ByteArray {
+  blake2b_256(cbor.serialise(seed().output_reference))
+}
+
+fn open_tx(d: RaffleDatum) -> Transaction {
+  let state =
+    Output {
+      address: fx.raffle_address(),
+      value: assets.from_lovelace(5_000_000)
+        |> assets.add(fx.raffle_hash, d.raffle_id, 1),
+      datum: InlineDatum(d),
+      reference_script: None,
+    }
+  Transaction {
+    ..fx.base_tx(),
+    inputs: [seed()],
+    outputs: [state],
+    mint: assets.from_asset(fx.raffle_hash, opened_id(), 1),
+    extra_signatories: [fx.operator],
+  }
+}
+
+fn run_open(tx: Transaction) -> Bool {
+  raffle.mint(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Open { seed: seed().output_reference },
+    fx.raffle_hash,
+    tx,
+  )
+}
+
+fn fresh() -> RaffleDatum {
+  RaffleDatum { ..fx.raffle_datum([], 0), raffle_id: opened_id() }
+}
+
+test open_a_raffle() {
+  run_open(open_tx(fresh()))
+}
+
+test open_without_operator() fail {
+  run_open(Transaction { ..open_tx(fresh()), extra_signatories: [fx.alice] })
+}
+
+test open_with_a_made_up_id() fail {
+  let d = RaffleDatum { ..fresh(), raffle_id: #"0102" }
+  let tx = open_tx(d)
+  run_open(Transaction { ..tx, mint: assets.from_asset(fx.raffle_hash, #"0102", 1) })
+}
+
+test open_with_preloaded_entries() fail {
+  run_open(open_tx(RaffleDatum { ..fresh(), entries: [Pair(fx.alice, 50)], total: 50 }))
+}
+
+test open_with_a_prize_the_sponsor_can_take_back_early() fail {
+  let early = VestingDatum { ..fx.prize(), recovery_time: fx.reveal_deadline }
+  run_open(open_tx(RaffleDatum { ..fresh(), prize: early }))
+}
+
+test open_with_a_prize_not_vested_by_close() fail {
+  let late = VestingDatum { ..fx.prize(), end_time: fx.close_time + 1 }
+  run_open(open_tx(RaffleDatum { ..fresh(), prize: late }))
+}
+
+test open_with_a_prize_for_someone_else() fail {
+  let elsewhere = VestingDatum { ..fx.prize(), beneficiary: VerificationKey(fx.operator) }
+  run_open(open_tx(RaffleDatum { ..fresh(), prize: elsewhere }))
+}
+
+test open_with_a_seed_it_does_not_spend() fail {
+  let tx = open_tx(fresh())
+  run_open(Transaction { ..tx, inputs: [fx.wallet_input(fx.operator, 8)] })
+}
+
+test open_with_a_bad_commitment() fail {
+  run_open(open_tx(RaffleDatum { ..fresh(), commitment: "short" }))
+}
