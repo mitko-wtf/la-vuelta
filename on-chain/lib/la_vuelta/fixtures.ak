@@ -106,7 +106,13 @@ pub fn raffle_datum(entries: Pairs<ByteArray, Int>, total: Int) -> RaffleDatum {
     prize: prize(),
     entries,
     total,
+    sponsor_reveal: None,
   }
+}
+
+/// The same raffle after the sponsor has revealed its secret.
+pub fn revealed(datum: RaffleDatum) -> RaffleDatum {
+  RaffleDatum { ..datum, sponsor_reveal: Some(sponsor_secret) }
 }
 
 pub fn raffle_address() -> Address {

@@ -172,14 +172,24 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       as(alice.wallet).enter({ raffle, player: alice.key, amount: 25 }),
     ).rejects.toThrow();
 
-    // Draw after close.
+    // After close the sponsor reveals its secret on-chain, first.
     await poll(async () => Date.now(), (t) => t > closeTime + 5_000, 120, 1000);
     raffle = await operator.raffle(opened.raffleId);
+    const reveal = await as(sponsor.wallet).revealSponsor({ raffle, sponsorSecretHex });
+    await reveal.sign();
+    await reveal.submit();
+    await confirmed(provider, reveal.txHash);
+    raffle = await poll(
+      () => operator.raffle(opened.raffleId),
+      (r) => r.sponsorReveal !== null,
+    );
+    expect(raffle.sponsorReveal).toBe(sponsorSecretHex);
+
+    // Then the operator draws.
     const addressOf: Record<string, string> = { [alice.key]: alice.address, [bob.key]: bob.address };
     const drawn = await operator.draw({
       raffle,
       secretHex,
-      sponsorSecretHex,
       winnerAddress: (key) => addressOf[key]!,
     });
     await drawn.built.sign();

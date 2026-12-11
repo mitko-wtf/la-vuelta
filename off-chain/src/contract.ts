@@ -10,6 +10,7 @@ import {
   ISubmitter,
   mConStr0,
   mConStr1,
+  mConStr2,
   mint,
   NetworkInput,
   output,
@@ -134,6 +135,8 @@ export type RaffleState = {
   prize: VestingDatum;
   entries: Entry[];
   total: number;
+  /** The sponsor's secret once revealed on-chain after close (spec §4.3), else null. */
+  sponsorReveal: string | null;
 };
 
 export type Raffle = RaffleState & { utxo: UTxO };
@@ -202,6 +205,8 @@ export function raffleDatumToData(r: RaffleState): Data {
     vestingDatumToData(r.prize),
     entriesToData(r.entries),
     r.total,
+    // Option<ByteArray>: Some = constructor 0, None = constructor 1.
+    r.sponsorReveal === null ? mConStr1([]) : mConStr0([r.sponsorReveal]),
   ]);
 }
 
@@ -212,7 +217,8 @@ const settleRedeemer = () => mConStr1([]);
 const openRedeemer = (seed: { txHash: string; outputIndex: number }) =>
   mConStr0([mConStr0([seed.txHash, seed.outputIndex])]);
 const closeThreadRedeemer = () => mConStr1([]);
-const drawRedeemer = (secretHex: string, sponsorSecretHex: string) => mConStr0([secretHex, sponsorSecretHex]);
+const revealRedeemer = (sponsorSecretHex: string) => mConStr2([sponsorSecretHex]);
+const drawRedeemer = (secretHex: string) => mConStr0([secretHex]);
 const voidRedeemer = () => mConStr1([]);
 
 // Decoding the JSON form Mesh's deserializeDatum returns.
@@ -257,6 +263,7 @@ export function raffleStateFromCbor(datumCbor: string): RaffleState {
     prize: vestingFrom(f[7]),
     entries: (f[8].map as J[]).map((kv) => ({ player: bytes(kv.k), tickets: int(kv.v) })),
     total: int(f[9]),
+    sponsorReveal: Number(f[10].constructor) === 0 ? bytes(f[10].fields[0]) : null,
   };
 }
 
@@ -311,6 +318,21 @@ export function weekLabel(date = new Date()): string {
 }
 
 // ------------------------------------------------------------ scripts
+
+/**
+ * Some indexers (seen with Yaci DevKit) report a `dataHash` for an inline
+ * datum that is not the hash of the datum bytes they return, and the Mesh
+ * builder then refuses the UTxO. For an inline datum the ledger never uses
+ * that hash, so we drop it when it doesn't match.
+ */
+export function withConsistentDatum(utxo: UTxO): UTxO {
+  const { plutusData, dataHash } = utxo.output;
+  if (plutusData === undefined || dataHash === undefined) return utxo;
+  if (dataHash.toLowerCase() === blake2b256(plutusData)) return utxo;
+  const output = { ...utxo.output };
+  delete output.dataHash;
+  return { ...utxo, output };
+}
 
 export function deriveScripts(
   deployment: Deployment,
@@ -413,7 +435,7 @@ export class LaVuelta {
     const utxos = await this.provider.fetchAddressUTxOs(this.scripts.raffleAddress);
     return utxos
       .filter((u) => u.output.plutusData && u.output.amount.some((a) => a.unit.startsWith(this.scripts.raffleHash)))
-      .map((utxo) => ({ ...raffleStateFromCbor(utxo.output.plutusData!), utxo }));
+      .map((utxo) => ({ ...raffleStateFromCbor(utxo.output.plutusData!), utxo: withConsistentDatum(utxo) }));
   }
 
   async raffle(raffleId: string): Promise<Raffle> {
@@ -450,7 +472,7 @@ export class LaVuelta {
       }
     });
     if (!found) throw new Error("Prize UTxO not found for this raffle");
-    return found;
+    return withConsistentDatum(found);
   }
 
   // ------------------------------------------------------------ setup
@@ -586,7 +608,9 @@ export class LaVuelta {
       vesting: [{ policyId: "", assetName: "", total: params.prizeLovelace }],
       startTime: now,
       endTime: Math.min(now + 1000, params.closeTime),
-      recoveryTime: params.revealDeadline + 1,
+      // A day after the reveal deadline, so a late draw doesn't race the
+      // sponsor's Cancel.
+      recoveryTime: params.revealDeadline + 24 * 3600_000,
     };
     const state: RaffleState = {
       raffleId,
@@ -599,6 +623,7 @@ export class LaVuelta {
       prize,
       entries: [],
       total: 0,
+      sponsorReveal: null,
     };
     const built = await this.build([
       ...lockParts({ datum: prize, networkId: this.networkId }),
@@ -666,21 +691,63 @@ export class LaVuelta {
   }
 
   /**
-   * Draw a raffle: reveal the secret, burn the thread NFT, and claim the prize
-   * from ContractsLibrary vesting (`claimParts`) with the raffle's withdraw-0
-   * as the authorizer, paying the winner. Returns the winner's key hash.
+   * The sponsor reveals its secret on-chain (spec §4.3), after close and
+   * before the reveal deadline. The wallet must be the sponsor (the prize's
+   * `locker` key). The sponsor goes first, before the operator's secret is
+   * known, so it can't withhold depending on who wins.
+   */
+  async revealSponsor(params: { raffle: Raffle; sponsorSecretHex: string; now?: number }): Promise<BuiltTx> {
+    const { raffle, sponsorSecretHex } = params;
+    const now = params.now ?? Date.now();
+    if (raffle.prize.locker.kind !== "key") throw new Error("Script sponsors must add their own authorisation");
+    if (commitmentOf(sponsorSecretHex) !== raffle.sponsorCommitment) throw new Error("That is not the committed sponsor secret");
+    if (raffle.sponsorReveal !== null) throw new Error("The sponsor has already revealed");
+    if (now <= raffle.closeTime + 2000) throw new Error("The raffle has not closed yet");
+    const until = Math.min(now + 10 * 60 * 1000, raffle.revealDeadline - 60 * 1000);
+    if (until <= now) throw new Error("The reveal deadline has passed");
+    const next: RaffleState = { ...raffle, sponsorReveal: sponsorSecretHex };
+    return this.build([
+      spend.plutus({
+        utxo: raffle.utxo,
+        script: this.scripts.raffle,
+        redeemer: { data: revealRedeemer(sponsorSecretHex) },
+      }),
+      output({
+        address: raffle.utxo.output.address,
+        value: Object.fromEntries(raffle.utxo.output.amount.map((a) => [a.unit, BigInt(a.quantity)])),
+        datum: { type: "inline", data: raffleDatumToData(next) },
+      }),
+      guard.pubKey({ keyHash: raffle.prize.locker.hash }),
+      validity({ from: slotStart(this.builder, now - 1000), until: slotStart(this.builder, until) }),
+    ]);
+  }
+
+  /**
+   * Draw a raffle: reveal the operator's secret, burn the thread NFT, and
+   * claim the prize from ContractsLibrary vesting (`claimParts`) with the
+   * raffle's withdraw-0 as the authorizer, paying the winner. The sponsor's
+   * secret is read from the datum, so the sponsor must have revealed first
+   * (`revealSponsor`). Returns the winner's key hash.
    */
   async draw(params: {
     raffle: Raffle;
     secretHex: string;
-    /** The sponsor's revealed secret (it hands it over after close). */
-    sponsorSecretHex: string;
+    /**
+     * Optional and only checked: the sponsor's secret now comes from the
+     * datum (`sponsorReveal`). If given, it must match.
+     */
+    sponsorSecretHex?: string;
     winnerAddress: (keyHash: string) => string;
     now?: number;
   }): Promise<{ built: BuiltTx; winner: string }> {
-    const { raffle, secretHex, sponsorSecretHex } = params;
+    const { raffle, secretHex } = params;
     const now = params.now ?? Date.now();
     if (now <= raffle.closeTime + 2000) throw new Error("The raffle has not closed yet");
+    const sponsorSecretHex = raffle.sponsorReveal;
+    if (sponsorSecretHex === null) throw new Error("The sponsor has not revealed its secret yet (revealSponsor)");
+    if (params.sponsorSecretHex !== undefined && params.sponsorSecretHex !== sponsorSecretHex) {
+      throw new Error("The sponsor secret given does not match the one revealed on-chain");
+    }
     const winner = winnerOf(secretHex, sponsorSecretHex, raffle.entries, raffle.total);
     const prizeUtxo = await this.prizeUtxo(raffle);
     const built = await this.build([
@@ -695,7 +762,7 @@ export class LaVuelta {
         validFrom: slotStart(this.builder, now - 1000),
         authorizer: {
           scriptCbor: this.scripts.raffle.code,
-          redeemer: drawRedeemer(secretHex, sponsorSecretHex),
+          redeemer: drawRedeemer(secretHex),
         },
       }),
       mint.plutus({

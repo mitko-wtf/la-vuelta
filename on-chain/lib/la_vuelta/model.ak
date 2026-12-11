@@ -43,6 +43,11 @@ pub type RaffleDatum {
   prize: VestingDatum,
   entries: Pairs<VerificationKeyHash, Int>,
   total: Int,
+  /// The sponsor's secret, published on-chain after close and before the
+  /// reveal deadline (`Reveal`). `None` until then. The sponsor reveals first,
+  /// before anyone knows the operator's secret, so it can't abort on the
+  /// result.
+  sponsor_reveal: Option<ByteArray>,
 }
 
 /// Redeemer for spending a raffle state UTxO.
@@ -51,6 +56,8 @@ pub type RaffleSpend {
   Enter { player: VerificationKeyHash, amount: Int }
   /// Draw or void. Validated by the raffle's withdraw-0 handler.
   Settle
+  /// The sponsor publishes its secret into the datum, after close.
+  Reveal { sponsor_secret: ByteArray }
 }
 
 /// Redeemer for the raffle thread NFT policy.
@@ -63,7 +70,8 @@ pub type RaffleMint {
 
 /// Redeemer for the raffle withdraw-0 handler.
 pub type RaffleWithdraw {
-  /// Both secrets are revealed; neither party alone fixes the result.
-  Draw { secret: ByteArray, sponsor_secret: ByteArray }
+  /// The operator reveals its secret. The sponsor's secret is already in the
+  /// datum (`sponsor_reveal`); neither party alone fixes the result.
+  Draw { secret: ByteArray }
   Void
 }

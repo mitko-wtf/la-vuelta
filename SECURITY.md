@@ -44,7 +44,7 @@ Also relied on throughout: the thread NFT is unique (its name is the hash of a s
 | F3 | Medium | A malformed prize bundle made the raffle undrawable while the sponsor could still cancel | Fixed |
 | F4 | Low | The operator could be its own sponsor | Fixed (trivial case only) |
 | F5 | Medium | One ticket burn or one winner payment could count for two raffle deployments | Fixed |
-| F6 | Medium | The last party to reveal holds a free option to abort | Accepted |
+| F6 | Medium | The last party to reveal holds a free option to abort | Fixed for the sponsor; operator veto accepted |
 | F7 | Medium | A raffle can be filled up with many small entries | Accepted, needs a decision |
 | F8 | Low | Anyone who sees the secrets can submit the draw | Accepted |
 | F9 | Low | The state UTxO's ada, paid by entrants, goes to whoever settles | Accepted |
@@ -105,9 +105,15 @@ Tests: `raffle.enter_two_deployments_with_one_burn`, `raffle.draw_two_deployment
 
 Residual: the old preprod raffle validator does not have this check, so a transaction that enters only the old raffle is still validated by old rules. Retire the old deployment (void its raffles, let sponsors cancel) before opening raffles on the new one.
 
-### F6. The last party to reveal holds a free option to abort (medium, accepted)
+### F6. The last party to reveal holds a free option to abort (medium, fixed for the sponsor, operator veto accepted)
 
-Draw needs both secrets in one redeemer, so one party hands its secret to the other off-chain first. The second party then knows the winner before anything is on-chain and can choose not to reveal. Nothing can be re-drawn, so it can't pick a different winner, but it can veto this one: the raffle is voided after `reveal_deadline` and the prize goes back to the sponsor via `Cancel`. A sponsor that reveals last gets its prize back; an operator that reveals last (or that simply waits past `reveal_deadline` and voids, which Void allows even if both secrets are known) can deny a winner it dislikes. The spec already lists refusal to reveal; this is the sharper version. Mitigations, none implemented: have the sponsor publish its secret on-chain first (a separate "reveal" step into the datum) so only the operator can abort, or require a bond from each party that is lost on a void with entries. Test that shows a draw is still allowed after the deadline: `raffle.draw_after_the_reveal_deadline_is_still_allowed`.
+Before this change, Draw took both secrets in one redeemer, so one party had to hand its secret to the other off-chain first. The second party then knew the winner before anything was on-chain and could decide not to reveal. A sponsor that revealed last could get its prize back whenever it disliked the result.
+
+Fix (second round): the sponsor now reveals on-chain first. `Reveal { sponsor_secret }` is a raffle spend allowed only after close and before `reveal_deadline`, authorised by the prize's `locker`, checked against `sponsor_commitment`, and it writes the secret into a new datum field `sponsor_reveal`. Draw is now `Draw { secret }` and needs `sponsor_reveal == Some(s)`; the seed is unchanged (`secret ++ s ++ serialise(entries)`). When the sponsor decides whether to reveal, it can't know the operator's secret, so its choice can't depend on the winner. A sponsor that never reveals gets its prize back after `recovery_time`, in public, regardless of who would have won.
+
+Still accepted: the operator reveals second, so after the sponsor's reveal it can compute the winner and refuse to draw (or void after `reveal_deadline`, which Void still allows). It gains nothing (the prize returns to the sponsor) but it can veto a winner. A bond lost on a void with entries would discourage that; not implemented.
+
+Tests: `raffle.reveal_after_close`, `raffle.reveal_before_close`, `raffle.reveal_after_the_deadline`, `raffle.reveal_without_the_sponsor`, `raffle.reveal_the_wrong_secret`, `raffle.reveal_twice`, `raffle.reveal_changing_the_entries`, `raffle.reveal_with_another_script_input`, `raffle.reveal_while_minting`, `raffle.reveal_taking_the_thread_nft`, `raffle.draw_before_the_sponsor_reveals`, `raffle.draw_with_the_wrong_sponsor_secret`, `raffle.open_with_the_sponsor_secret_already_revealed`, `raffle.draw_after_the_reveal_deadline_is_still_allowed`.
 
 ### F7. A raffle can be filled up with many small entries (medium, accepted, needs a decision)
 
@@ -170,13 +176,14 @@ Not changed in this review (another person is editing `frontend/`). These matter
 - Winner parity: `winnerOf` and `serialiseEntries` match the validator's `draw.winner` (definite-length CBOR map, keys as byte strings, positive integers), and `draw.entries_serialise_like_off_chain` pins the encoding.
 - Validity ranges: Enter sets an upper bound at least 60 s before close (rounded down to a slot), Draw and Void set a lower bound 1 s in the past and refuse to build within 2 s of close. Both match the strict `is_entirely_before` and `is_entirely_after` checks.
 - Prize lookup: fixed as part of F1 to skip UTxOs holding less than the promised prize.
-- `openRaffle` sets `recovery_time = reveal_deadline + 1`. That is valid, but it means a late draw (after the deadline) races the sponsor's `Cancel` a millisecond later. Consider a wider gap, for example a day.
+- `openRaffle` now sets `recovery_time = reveal_deadline + 24 h` (it was `+ 1 ms`), so a late draw does not race the sponsor's `Cancel`.
+- Yaci DevKit's address query sometimes reports a `dataHash` for an inline datum that is not the hash of the datum bytes, and Mesh then refuses the UTxO (this was the intermittent integration-test failure). `withConsistentDatum` drops such a hash; the ledger does not use it for inline datums.
 - `enter` overestimates the minimum ada (60 bytes per entry against about 32 real), which is safe.
 
 ## Known limitations
 
 - Fairness assumes operator and sponsor do not collude and keep their secrets until close. A randomness oracle would remove that assumption.
-- Either party can abort after learning the result (F6). Players then lose that week's tickets.
+- The operator can still veto a winner after the sponsor's reveal by not drawing (F6). Players then lose that week's tickets.
 - Ticket supply is only as good as the issuer and the backend's anti-cheat rules (B2, B3).
 - The preprod deployment from commit `a15b37f` uses the old raffle validator. The fixes here change the raffle hash (now `aa3bbbd7...`), so the new validator needs a new deployment and the old raffles should be retired (F5 residual). The tickets hash is unchanged.
 - Junk UTxOs sent to the raffle address without a thread NFT can never be spent. That only costs whoever sent them.

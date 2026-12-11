@@ -60,6 +60,7 @@ Lives at the raffle script address and holds exactly one **raffle thread NFT** u
 | `prize` | The exact `VestingDatum` of the prize UTxO this raffle pays out. |
 | `entries` | Ordered list of `(player, tickets)`, in order of first entry. |
 | `total` | Sum of all tickets entered. |
+| `sponsor_reveal` | `None` until the sponsor publishes its secret after close (§4.3), then `Some(sponsor_secret)`. |
 
 ## 4. Transactions
 
@@ -70,7 +71,7 @@ Mints one thread NFT, creates the raffle state UTxO and locks the sponsor's priz
 Requires:
 - the operator (from settings) signs;
 - exactly one token minted under the raffle policy, named `blake2b_256(serialise(seed))`, where `seed` is the output reference named in the `Open { seed }` redeemer and must be spent by the transaction;
-- one output at the raffle address holding that NFT, with `entries = []`, `total = 0`, a 32-byte `commitment`, a 32-byte `sponsor_commitment` different from it, and `close_time < reveal_deadline`;
+- one output at the raffle address holding that NFT, with `entries = []`, `total = 0`, `sponsor_reveal = None`, a 32-byte `commitment`, a 32-byte `sponsor_commitment` different from it, and `close_time < reveal_deadline`;
 - the sponsor (the prize's `locker` credential) authorises the transaction, and is not the operator's key;
 - the state output holds only ada and the thread NFT, and has no reference script;
 - the `prize` is payable by this raffle: `beneficiary = Script(raffle)`, `start_time < end_time`, `end_time <= close_time` (fully vested by the draw), `recovery_time > reveal_deadline` (the sponsor can't take it back while a draw is still allowed), and a well-formed `vesting` bundle (ascending, no asset twice, no negative total; otherwise vesting refuses `Claim` but still allows `Cancel`);
@@ -88,14 +89,23 @@ Requires:
 - the player's new count `old + n <= max_tickets_per_player`;
 - one continuation at the same address with the same non-ada value and at least the same ada, and a datum equal to the old one except `entries` (player's count updated, or appended) and `total + n`.
 
-### 4.3 Draw
+### 4.3 Sponsor reveal, then draw
 
-Spends the raffle state and the prize. The raffle spend delegates to the raffle's **withdraw-0** handler (ContractsLibrary pluggable authorisation), which is also what satisfies the vesting `beneficiary = Script(raffle)` check.
+**Reveal.** After close, the sponsor publishes its secret into the raffle datum by spending the state with `Reveal { sponsor_secret }`. Requires:
+- validity range entirely after `close_time` and entirely before `reveal_deadline`;
+- the sponsor (the prize's `locker`) authorises the transaction;
+- `sponsor_reveal == None` and `blake2b_256(sponsor_secret) == sponsor_commitment`;
+- the raffle state is the only script input, the state holds its thread NFT, and nothing is minted or burned;
+- one continuation as in Enter, with the datum unchanged except `sponsor_reveal = Some(sponsor_secret)`.
 
-The withdraw handler with `Draw { secret, sponsor_secret }` requires:
+The sponsor reveals before the operator, so when it decides whether to reveal it can't know the winner. Only the operator, who reveals second, can know the result before deciding, and an operator that then refuses only causes a void that returns the prize to the sponsor.
+
+**Draw.** Spends the raffle state and the prize. The raffle spend delegates to the raffle's **withdraw-0** handler (ContractsLibrary pluggable authorisation), which is also what satisfies the vesting `beneficiary = Script(raffle)` check.
+
+The withdraw handler with `Draw { secret }` requires:
 - exactly one raffle input, with its thread NFT;
 - validity range entirely after `close_time`;
-- `blake2b_256(secret) == commitment`, `blake2b_256(sponsor_secret) == sponsor_commitment` and `total > 0`;
+- `sponsor_reveal == Some(sponsor_secret)` (the sponsor has revealed), `blake2b_256(secret) == commitment`, `blake2b_256(sponsor_secret) == sponsor_commitment` and `total > 0`;
 - the thread NFT is burned;
 - exactly one input at the vesting address, whose datum equals the raffle's `prize`, and no script inputs other than the raffle state and that prize;
 - the winner's key (any stake part) receives at least that prize input's full value, and at least the assets the prize datum promises (the `vesting` totals). The second check matters because anyone can pay to the vesting address with a copy of the datum and a few ada.
@@ -129,7 +139,7 @@ For a raffle that can't be drawn. The withdraw handler with `Void` requires:
 ## 6. Known limitations (honest list)
 
 - **Two-party randomness.** The result depends on both the operator's and the sponsor's secrets. Neither can predict it alone while entries are open, so neither can steer it by entering under other keys. If operator and sponsor collude, they could; a randomness oracle (Charli3, Orcfax) would remove that too.
-- **A party can refuse to reveal.** Then the raffle is voided after `reveal_deadline` and the prize goes back to the sponsor through vesting `Cancel`. The operator gains nothing. A sponsor that withholds only gets its own prize back, in public, after committing to it on-chain, which is a reputational cost. Players lose that week's entered tickets.
+- **A party can refuse to reveal.** Then the raffle is voided after `reveal_deadline` and the prize goes back to the sponsor through vesting `Cancel`. The sponsor reveals first, without knowing the result, so its refusal can't depend on who wins; it only gets its own prize back, in public, which is a reputational cost. The operator reveals second and so can know the winner before deciding; refusing gains it nothing and returns the prize to the sponsor, but it can veto a winner. Players lose that week's entered tickets.
 - **Ticket issuing is trusted.** On-chain we only check the issuer's signature. Anti-cheat (location, cashier one-time codes, limits per day) is enforced by the backend before signing.
 - **Scale.** Entries live in one datum, so a raffle tops out at a few hundred distinct players per week. Enough for one barrio. The next step is one UTxO per entry, with a Merkle root fixed at close.
 - **Legal.** Argentine promotions must allow free participation ("sin obligación de compra"). The free daily ticket per shop is that route, and it's off-chain policy.

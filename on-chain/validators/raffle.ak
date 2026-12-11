@@ -29,7 +29,7 @@ use la_vuelta/draw
 use la_vuelta/fixtures as fx
 use la_vuelta/model.{
   CloseThread, Draw, Enter, Open, RaffleDatum, RaffleMint, RaffleSpend,
-  RaffleWithdraw, Settle, Void,
+  RaffleWithdraw, Reveal, Settle, Void,
 }
 use la_vuelta/utils.{
   add_entry, inputs_at, outputs_at, paid_to_key, promised, read_config,
@@ -66,6 +66,7 @@ validator raffle(
           datum.raffle_id == name,
           datum.entries == [],
           datum.total == 0,
+          datum.sponsor_reveal == None,
           bytearray.length(datum.commitment) == 32,
           bytearray.length(datum.sponsor_commitment) == 32,
           datum.sponsor_commitment != datum.commitment,
@@ -106,9 +107,7 @@ validator raffle(
       Enter { player, amount } -> {
         let config = read_config(tx, settings_policy, settings_token_name)
         let (entries, count) = add_entry(d.entries, player, amount)
-        expect [continuation] = outputs_at(tx.outputs, own_credential)
-        expect InlineDatum(raw) = continuation.datum
-        expect next: RaffleDatum = raw
+        let next = continuation(tx.outputs, own_input.output)
         and {
           // Exactly one raffle per transaction, holding its thread NFT.
           list.length(inputs_at(tx.inputs, own_credential)) == 1,
@@ -131,19 +130,32 @@ validator raffle(
           // Cap per player per raffle.
           count <= config.max_tickets_per_player,
           // The state continues with only entries and total changed.
-          continuation.address == own_input.output.address,
-          continuation.reference_script == None,
-          assets.without_lovelace(continuation.value) == assets.without_lovelace(
-            own_input.output.value,
-          ),
-          assets.lovelace_of(continuation.value) >= assets.lovelace_of(
-            own_input.output.value,
-          ),
           next == RaffleDatum { ..d, entries: entries, total: d.total + amount },
         }
       }
       // Draw or void: the withdraw-0 handler below must run and approve.
       Settle -> pairs.has_key(tx.withdrawals, own_credential)
+      // The sponsor publishes its secret, after close and before the reveal
+      // deadline. It can't know the operator's secret yet, so it can't make
+      // this depend on who would win.
+      Reveal { sponsor_secret } -> {
+        let next = continuation(tx.outputs, own_input.output)
+        and {
+          only_script_input(tx.inputs, own_ref),
+          assets.quantity_of(own_input.output.value, own_hash, d.raffle_id) == 1,
+          is_entirely_after(tx.validity_range, d.close_time),
+          is_entirely_before(tx.validity_range, d.reveal_deadline),
+          authorization.is_authorized(
+            d.prize.locker,
+            tx.extra_signatories,
+            tx.withdrawals,
+          ),
+          d.sponsor_reveal == None,
+          blake2b_256(sponsor_secret) == d.sponsor_commitment,
+          assets.is_zero(tx.mint),
+          next == RaffleDatum { ..d, sponsor_reveal: Some(sponsor_secret) },
+        }
+      }
     }
   }
 
@@ -160,7 +172,9 @@ validator raffle(
       ]
     let prize_inputs = inputs_at(tx.inputs, Script(vesting_hash))
     when redeemer is {
-      Draw { secret, sponsor_secret } -> {
+      Draw { secret } -> {
+        // The sponsor has already revealed (see `Reveal`).
+        expect Some(sponsor_secret) = d.sponsor_reveal
         expect [prize_input] = prize_inputs
         expect InlineDatum(prize_raw) = prize_input.output.datum
         expect prize: VestingDatum = prize_raw
@@ -236,6 +250,21 @@ fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
     // lets the locker `Cancel` it, which would make the raffle undrawable.
     bundle_well_formed(p.vesting),
   }
+}
+
+/// The single continuation of `own` at the same address: same non-ada value,
+/// at least the same ada, no reference script, an inline raffle datum.
+fn continuation(outputs: List<Output>, own: Output) -> RaffleDatum {
+  expect [next] = outputs_at(outputs, own.address.payment_credential)
+  expect InlineDatum(raw) = next.datum
+  expect datum: RaffleDatum = raw
+  expect and {
+      next.address == own.address,
+      next.reference_script == None,
+      assets.without_lovelace(next.value) == assets.without_lovelace(own.value),
+      assets.lovelace_of(next.value) >= assets.lovelace_of(own.value),
+    }
+  datum
 }
 
 /// Every input other than `own_ref` is locked by a key.
@@ -435,7 +464,7 @@ fn entries() -> Pairs<ByteArray, Int> {
 }
 
 fn draw_tx(pay_to: ByteArray) -> Transaction {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   Transaction {
     ..fx.base_tx(),
     inputs: [
@@ -452,16 +481,12 @@ fn draw_tx(pay_to: ByteArray) -> Transaction {
 }
 
 fn run_draw(secret: ByteArray, tx: Transaction) -> Bool {
-  run_draw_with(secret, fx.sponsor_secret, tx)
-}
-
-fn run_draw_with(secret: ByteArray, sponsor_secret: ByteArray, tx: Transaction) -> Bool {
   raffle.withdraw(
     fx.settings_policy,
     fx.settings_token_name,
     fx.ticket_policy,
     fx.vesting_hash,
-    Draw { secret, sponsor_secret },
+    Draw { secret },
     Script(fx.raffle_hash),
     tx,
   )
@@ -484,7 +509,7 @@ test draw_pays_the_winner() {
 }
 
 test draw_spend_needs_the_withdraw_handler() {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   raffle.spend(
     fx.settings_policy,
     fx.settings_token_name,
@@ -498,7 +523,7 @@ test draw_spend_needs_the_withdraw_handler() {
 }
 
 test settle_without_the_withdraw_handler() fail {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   raffle.spend(
     fx.settings_policy,
     fx.settings_token_name,
@@ -523,12 +548,26 @@ test draw_paying_only_part_of_the_prize() fail {
   )
 }
 
+/// Draw with a datum whose `sponsor_reveal` was set to something else (it
+/// can't be, since Reveal checks the commitment; this checks Draw re-checks).
+fn draw_with_reveal(reveal: Option<ByteArray>) -> Bool {
+  let d =
+    RaffleDatum { ..fx.raffle_datum(entries(), 50), sponsor_reveal: reveal }
+  let tx = draw_tx(the_winner())
+  expect [_, prize, wallet] = tx.inputs
+  run_draw(fx.secret, Transaction { ..tx, inputs: [fx.raffle_input(d), prize, wallet] })
+}
+
 test draw_with_the_wrong_sponsor_secret() fail {
-  run_draw_with(fx.secret, "not the sponsor's secret", draw_tx(the_winner()))
+  draw_with_reveal(Some("not the sponsor's secret"))
+}
+
+test draw_before_the_sponsor_reveals() fail {
+  draw_with_reveal(None)
 }
 
 test draw_with_the_secrets_swapped() fail {
-  run_draw_with(fx.sponsor_secret, fx.secret, draw_tx(the_winner()))
+  run_draw(fx.sponsor_secret, draw_tx(the_winner()))
 }
 
 test draw_with_the_wrong_secret() fail {
@@ -548,7 +587,7 @@ test draw_without_burning_the_thread_nft() fail {
 test draw_claiming_a_different_prize() fail {
   let other = VestingDatum { ..fx.prize(), recovery_time: 99_999 }
   let tx = draw_tx(the_winner())
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   run_draw(
     fx.secret,
     Transaction {
@@ -564,7 +603,7 @@ test draw_claiming_a_different_prize() fail {
 
 test draw_claiming_two_prizes() fail {
   let tx = draw_tx(the_winner())
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   let second = Input { ..fx.prize_input(fx.prize()), output_reference: fx.out_ref(2) }
   run_draw(
     fx.secret,
@@ -576,7 +615,7 @@ test draw_claiming_two_prizes() fail {
 }
 
 test draw_with_no_entries() fail {
-  let d = fx.raffle_datum([], 0)
+  let d = fx.revealed(fx.raffle_datum([], 0))
   let tx = draw_tx(fx.alice)
   run_draw(
     fx.secret,
@@ -760,7 +799,7 @@ test open_with_a_bad_commitment() fail {
 /// raffle's prize datum. A draw that spends the copy instead of the real
 /// prize must not pass: the winner is owed the prize the datum promises.
 test draw_with_a_dust_copy_of_the_prize() fail {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   let copy =
     Input {
       ..fx.prize_input(fx.prize()),
@@ -913,7 +952,7 @@ test enter_on_a_state_without_the_thread_nft() fail {
 }
 
 test draw_settling_two_raffles_at_once() fail {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   let tx = draw_tx(the_winner())
   let other = Input { ..fx.raffle_input(d), output_reference: fx.out_ref(4) }
   run_draw(
@@ -931,7 +970,7 @@ test draw_minting_a_new_thread_on_the_side() fail {
 }
 
 test draw_with_a_second_prize_at_another_stake_address() fail {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   let tx = draw_tx(the_winner())
   let staked =
     Input {
@@ -1083,7 +1122,7 @@ fn enter_with(n: Int) -> Bool {
 
 fn draw_with(n: Int) -> Bool {
   let es = many(n)
-  let d = fx.raffle_datum(es, 50 * n)
+  let d = fx.revealed(fx.raffle_datum(es, 50 * n))
   let w = draw.winner(fx.secret, fx.sponsor_secret, es, 50 * n)
   run_draw(
     fx.secret,
@@ -1176,7 +1215,7 @@ test enter_two_deployments_with_one_burn() fail {
 /// F5: the same on the draw side. Two raffles from different deployments with
 /// the same winner must not share one payment to that winner.
 test draw_two_deployments_with_one_payment() fail {
-  let d = fx.raffle_datum(entries(), 50)
+  let d = fx.revealed(fx.raffle_datum(entries(), 50))
   let tx = draw_tx(the_winner())
   let old_hash = #"01d000000000000000000000000000000000000000000000000000dd"
   let old_state =
@@ -1196,4 +1235,96 @@ test draw_two_deployments_with_one_payment() fail {
       inputs: [fx.raffle_input(d), fx.prize_input(fx.prize()), old_state],
     },
   )
+}
+
+// Reveal (F6) -------------------------------------------------------------------
+
+fn reveal_tx(before: RaffleDatum, after: RaffleDatum) -> Transaction {
+  Transaction {
+    ..fx.base_tx(),
+    inputs: [fx.raffle_input(before), fx.wallet_input(fx.sponsor, 5)],
+    outputs: [fx.raffle_output(after)],
+    extra_signatories: [fx.sponsor],
+    validity_range: fx.after_close(),
+  }
+}
+
+fn run_reveal(before: RaffleDatum, secret: ByteArray, tx: Transaction) -> Bool {
+  raffle.spend(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Some(before),
+    Reveal { sponsor_secret: secret },
+    fx.out_ref(0),
+    tx,
+  )
+}
+
+fn closed() -> RaffleDatum {
+  fx.raffle_datum(entries(), 50)
+}
+
+test reveal_after_close() {
+  run_reveal(closed(), fx.sponsor_secret, reveal_tx(closed(), fx.revealed(closed())))
+}
+
+test reveal_before_close() fail {
+  let tx = reveal_tx(closed(), fx.revealed(closed()))
+  run_reveal(closed(), fx.sponsor_secret, Transaction { ..tx, validity_range: fx.before_close() })
+}
+
+test reveal_after_the_deadline() fail {
+  let tx = reveal_tx(closed(), fx.revealed(closed()))
+  run_reveal(closed(), fx.sponsor_secret, Transaction { ..tx, validity_range: fx.after_deadline() })
+}
+
+test reveal_without_the_sponsor() fail {
+  let tx = reveal_tx(closed(), fx.revealed(closed()))
+  run_reveal(closed(), fx.sponsor_secret, Transaction { ..tx, extra_signatories: [fx.operator] })
+}
+
+test reveal_the_wrong_secret() fail {
+  let after = RaffleDatum { ..closed(), sponsor_reveal: Some("guess") }
+  run_reveal(closed(), "guess", reveal_tx(closed(), after))
+}
+
+test reveal_twice() fail {
+  let done = fx.revealed(closed())
+  run_reveal(done, fx.sponsor_secret, reveal_tx(done, done))
+}
+
+test reveal_changing_the_entries() fail {
+  let after = fx.revealed(fx.raffle_datum([Pair(fx.alice, 50)], 50))
+  run_reveal(closed(), fx.sponsor_secret, reveal_tx(closed(), after))
+}
+
+test reveal_with_another_script_input() fail {
+  let tx = reveal_tx(closed(), fx.revealed(closed()))
+  run_reveal(
+    closed(),
+    fx.sponsor_secret,
+    Transaction { ..tx, inputs: [fx.raffle_input(closed()), fx.prize_input(fx.prize())] },
+  )
+}
+
+test reveal_while_minting() fail {
+  let tx = reveal_tx(closed(), fx.revealed(closed()))
+  run_reveal(
+    closed(),
+    fx.sponsor_secret,
+    Transaction { ..tx, mint: assets.from_asset(fx.ticket_policy, fx.week, -1) },
+  )
+}
+
+test reveal_taking_the_thread_nft() fail {
+  let tx = reveal_tx(closed(), fx.revealed(closed()))
+  let out =
+    Output { ..fx.raffle_output(fx.revealed(closed())), value: assets.from_lovelace(5_000_000) }
+  run_reveal(closed(), fx.sponsor_secret, Transaction { ..tx, outputs: [out] })
+}
+
+test open_with_the_sponsor_secret_already_revealed() fail {
+  run_open(open_tx(fx.revealed(fresh())))
 }
