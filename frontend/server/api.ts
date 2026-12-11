@@ -633,7 +633,10 @@ const routes: Record<string, Handler> = {
       odds: player ? oddsOf(r, player) : 0,
       txHash: r.utxo.input.txHash,
     }));
-    json(res, 200, { raffles, draws: store.draws.slice(-20).reverse() });
+    // Secrets stay out of this list (they're public on-chain after a draw, and
+    // the verify page reads them from the chain, not from us).
+    const draws = store.draws.slice(-20).reverse().map(({ secretHex: _s, sponsorSecretHex: _p, ...d }) => d);
+    json(res, 200, { raffles, draws });
   },
 
   // Merchant ----------------------------------------------------------------
