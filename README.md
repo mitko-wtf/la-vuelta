@@ -42,6 +42,32 @@ Work in progress during the hackathon (10 to 13 December 2026).
 | Frontend (`just frontend`) | To do |
 | Pitch (PDF) | To do |
 
+## Run it
+
+```bash
+just build            # contracts + off-chain library
+just test             # contract tests, off-chain tests, devnet end-to-end week
+just frontend         # player app, merchant dashboard and landing, against preprod
+```
+
+`just frontend` serves:
+- `http://localhost:5173/` player app (open it on a phone on the same network, or use the hosted link)
+- `http://localhost:5173/comercio.html?local=la-cana` merchant dashboard
+- `http://localhost:5173/landing.html` landing page
+
+Configuration: copy `frontend/.env.example` values into `off-chain/.env.local` (gitignored): a preprod provider key (Demeter / Blockfrost-compatible), a throwaway backend wallet funded from the preprod faucet, a demo sponsor wallet and two master secrets. The operator CLI (`just -f off-chain/Justfile --list`) deploys, issues tickets, opens and draws raffles.
+
+## Open source we build on
+
+New code for the hackathon is ours. We build on, and credit:
+- [cardano-init](https://github.com/input-output-hk/cardano-init) (project scaffold, first commit)
+- [ContractsLibrary](https://github.com/input-output-hk/contracts-library) and [contracts-library-aiken](https://github.com/input-output-hk/contracts-library-aiken): `settings_typed` and linear vesting validators used unchanged, `@contracts-library/meshjs` transaction builders, pluggable authorization and withdraw-0 helpers (Apache-2.0)
+- [Aiken](https://aiken-lang.org) and its stdlib, [aiken-lang/fuzz](https://github.com/aiken-lang/fuzz)
+- [MeshJS](https://meshjs.dev) (`@meshsdk/core` 2.0)
+- [Yaci DevKit](https://devkit.yaci.xyz) (local devnet)
+- [Demeter](https://demeter.run) (hosted Blockfrost-compatible API)
+- [@noble/hashes](https://github.com/paulmillr/noble-hashes), [Vite](https://vitejs.dev), [Geist](https://vercel.com/font) font
+
 ## Deployed on preprod
 
 Deployed 11 December 2026. Deployment identifiers are in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json); everything below is derived from them (`just -f off-chain/Justfile dev` prints it).

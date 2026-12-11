@@ -1,0 +1,149 @@
+/* ==========================================================================
+   La Vuelta: design tokens, variation D "Premium" (v2, 2026-12-11)
+
+   Same token names as variation A, so a component built on A can switch
+   to D by swapping this file. D follows the calm, light look of a premium
+   dashboard (the Shopeers reference the founder liked): a soft off-white
+   page, white cards with a 16px radius and very soft shadows, a crisp
+   grotesque (Geist), big bold numbers with small grey labels, and ONE
+   strong accent, Sol, used sparingly. Signature details: the glossy Sol
+   orb and a dark Tinta gradient card for special moments.
+
+   How to use
+   1. Load the fonts once in your page <head>:
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+   2. Import this file:  @import url("tokens.css");  or  <link rel="stylesheet" href="tokens.css">
+   3. Use the semantic tokens (--lv-bg, --lv-text, --lv-primary...) in components.
+
+   Rules baked in here
+   - Sol is the only loud colour: main button, active nav pill, the
+     highlighted bar, the line chart, the orb. Never big yellow blocks.
+   - Sol is never text on white (1.5:1). Gold text uses --lv-oro-texto (5.5:1).
+   - Azul and Celeste are the second and third data colours, never the CTA.
+   - Body text never below --lv-text-md (17px). Tap targets 48px minimum.
+   - Numbers are big and bold (Geist 700, tight tracking). Labels are small
+     and grey (15px, --lv-text-muted), but never below 13px.
+   ========================================================================== */
+
+:root {
+  /* ---------- Raw palette ---------- */
+  --lv-sol:          #FFC629; /* the one accent: main button, active states, highlighted data, orb */
+  --lv-sol-deep:     #F2A900; /* pressed state, orb shadow side */
+  --lv-sol-soft:     #FFF4D1; /* active nav pill, selected chips, icon tiles */
+  --lv-oro-texto:    #8A6114; /* D only: gold-family text on white (5.5:1) */
+  --lv-celeste:      #74ACDF; /* third data colour, route progress */
+  --lv-celeste-soft: #E6F0FA; /* icon tiles, info notices */
+  --lv-azul:         #1D5FA8; /* second data colour, links, focus ring (6.5:1 on white) */
+  --lv-azul-soft:    #E4ECF7;
+  --lv-ink:          #1F2340; /* Tinta: text and the dark gradient card (15.3:1 on white) */
+  --lv-ink-2:        #2B3A78; /* D only: far end of the dark card gradient (Tinta to Azul) */
+  --lv-ink-soft:     #656A7E; /* D only: grey labels (5.4:1 on white, 4.9:1 on page) */
+  --lv-niebla:       #F6F5F2; /* D only: page background, a barely warm off-white */
+  --lv-crema:        #FFF7E6; /* optional warm tint: prize art, ticket stubs */
+  --lv-white:        #FFFFFF; /* cards */
+  --lv-line:         #E9E7E1; /* hairlines and card borders */
+  --lv-line-strong:  #D9D6CE; /* input borders */
+  --lv-track:        #ECEAE4; /* inactive bars, progress tracks */
+  --lv-albahaca:     #1E7A47; /* up delta, success (5.3:1 on white) */
+  --lv-albahaca-soft:#E3F3E8;
+  --lv-tomate:       #B23A26; /* down delta, error (6.0:1 on white) */
+  --lv-tomate-soft:  #FBE6E2;
+  --lv-ambar:        #8A6114; /* warning text on --lv-sol-soft (5.0:1) */
+
+  /* ---------- Semantic roles ---------- */
+  --lv-bg:            var(--lv-niebla);
+  --lv-surface:       var(--lv-white);
+  --lv-surface-dark:  linear-gradient(140deg, var(--lv-ink) 0%, #232A58 55%, var(--lv-ink-2) 100%);
+  --lv-text:          var(--lv-ink);
+  --lv-text-muted:    var(--lv-ink-soft);
+  --lv-text-on-dark:  #FFFFFF;
+  --lv-text-on-dark-muted: #B9BCD0; /* 6.4:1 on the dark card */
+  --lv-border:        var(--lv-line);
+  --lv-primary:       var(--lv-sol);       /* main button background */
+  --lv-on-primary:    var(--lv-ink);       /* 9.7:1 */
+  --lv-primary-press: var(--lv-sol-deep);
+  --lv-nav-active-bg: var(--lv-sol-soft);
+  --lv-nav-active-fg: var(--lv-ink);
+  --lv-accent-text:   var(--lv-oro-texto);
+  --lv-link:          var(--lv-azul);
+  --lv-data-1:        var(--lv-sol);       /* highlighted bar, main line */
+  --lv-data-2:        var(--lv-azul);
+  --lv-data-3:        var(--lv-celeste);
+  --lv-data-muted:    var(--lv-track);
+  --lv-success:       var(--lv-albahaca);
+  --lv-success-bg:    var(--lv-albahaca-soft);
+  --lv-warning:       var(--lv-ambar);
+  --lv-warning-bg:    var(--lv-sol-soft);
+  --lv-danger:        var(--lv-tomate);
+  --lv-danger-bg:     var(--lv-tomate-soft);
+  --lv-focus:         var(--lv-azul);
+
+  /* The glossy orb: the signature detail (logo, empty states, promo cards) */
+  --lv-orb: radial-gradient(circle at 34% 30%, #FFF7DA 0%, #FFE07A 22%, #FFC629 52%, #F2A900 82%, #D98C00 100%);
+  --lv-orb-glow: 0 18px 40px -12px rgba(242, 169, 0, 0.55);
+
+  /* ---------- Typography ---------- */
+  --lv-font-display: "Geist", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --lv-font-body:    "Geist", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --lv-font-mono:    "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; /* ticket serials only */
+  --lv-weight-regular: 400;
+  --lv-weight-medium:  500;
+  --lv-weight-bold:    600;
+  --lv-weight-display: 600;       /* headings */
+  --lv-weight-display-heavy: 700; /* KPI numbers, wordmark */
+  --lv-tracking-tight: -0.03em;   /* headings and big numbers */
+  --lv-tracking-num:   -0.04em;
+
+  --lv-text-xs:   0.8125rem; /* 13px: tiny labels, axis ticks */
+  --lv-text-sm:   0.9375rem; /* 15px: grey labels, chips, captions */
+  --lv-text-md:   1.0625rem; /* 17px: body default */
+  --lv-text-lg:   1.1875rem; /* 19px: lead, button labels */
+  --lv-text-xl:   1.5rem;    /* 24px: card titles */
+  --lv-text-2xl:  clamp(1.875rem, 1.5rem + 1.6vw, 2.5rem);  /* 30-40px: h2 */
+  --lv-text-3xl:  clamp(2.5rem, 1.8rem + 3vw, 4rem);        /* 40-64px: h1 */
+  --lv-text-kpi:  clamp(2.25rem, 1.8rem + 2vw, 3rem);       /* 36-48px: KPI numbers */
+  --lv-leading-tight: 1.05;
+  --lv-leading-snug:  1.3;
+  --lv-leading-body:  1.6;
+
+  /* ---------- Spacing (4px base, airy) ---------- */
+  --lv-space-1: 4px;
+  --lv-space-2: 8px;
+  --lv-space-3: 12px;
+  --lv-space-4: 16px;
+  --lv-space-5: 24px;
+  --lv-space-6: 32px;
+  --lv-space-7: 48px;
+  --lv-space-8: 72px;
+  --lv-space-9: 112px;
+  --lv-gutter:  16px;
+  --lv-tap:     48px;
+  --lv-tap-lg:  56px;
+
+  /* ---------- Radii ---------- */
+  --lv-radius-sm:   10px;  /* inputs, icon tiles */
+  --lv-radius-md:   12px;  /* buttons, nav pills */
+  --lv-radius-lg:   16px;  /* cards */
+  --lv-radius-xl:   24px;  /* sheets, sticker, promo card */
+  --lv-radius-pill: 999px; /* delta pills, chips */
+
+  /* ---------- Borders and shadows ----------
+     Hairline borders plus very soft, wide shadows. Nothing hard. */
+  --lv-border-width: 1px;
+  --lv-hairline:     1px solid var(--lv-line);
+  --lv-shadow-card:  0 1px 2px rgba(31, 35, 64, 0.04), 0 8px 24px -12px rgba(31, 35, 64, 0.10);
+  --lv-shadow-float: 0 2px 6px rgba(31, 35, 64, 0.05), 0 24px 48px -20px rgba(31, 35, 64, 0.22);
+  --lv-shadow-btn:   0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 6px 16px -8px rgba(242, 169, 0, 0.7);
+
+  /* ---------- Motion (calm) ---------- */
+  --lv-ease-out:  cubic-bezier(0.22, 1, 0.36, 1);
+  --lv-dur-fast:  150ms;
+  --lv-dur-base:  240ms;
+  --lv-dur-slow:  480ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --lv-dur-fast: 0ms; --lv-dur-base: 0ms; --lv-dur-slow: 0ms; }
+}

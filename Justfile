@@ -43,6 +43,20 @@ build: build-on-chain build-off-chain
 test: build-on-chain test-on-chain test-off-chain test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
+# --- Frontend (player app, merchant dashboard, landing) ---
+# Runs the app against preprod with one command (reads off-chain/.env.local;
+# see frontend/.env.example). Open http://localhost:5173
+frontend:
+    @just -f off-chain/Justfile build
+    @cd frontend && (test -d node_modules || npm install --no-fund --no-audit --loglevel=error)
+    cd frontend && INDEXER_URL= YACI_ADMIN_URL= npx vite --port 5173
+
+# Production build + server (what the hosted demo runs). http://localhost:8787
+frontend-prod:
+    @just -f off-chain/Justfile build
+    @cd frontend && (test -d node_modules || npm install --no-fund --no-audit --loglevel=error)
+    cd frontend && npm run build && INDEXER_URL= YACI_ADMIN_URL= npm run start
+
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean

@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F5F2">
+<title>La Vuelta: a neighbourhood game in Buenos Aires where local shops win you prizes</title>
+<meta name="description" content="Scan the QR code in shop windows in Villa del Parque, Buenos Aires, collect free tickets and choose which prize draw to enter. Live draw every Thursday at 9 pm that anyone can check. Nothing to download.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_AR">
+<meta property="og:site_name" content="La Vuelta">
+<meta property="og:title" content="La Vuelta: take a spin around your barrio and win prizes">
+<meta property="og:description" content="Free tickets at local shops in Buenos Aires, live draws every Thursday at 9 pm, and a draw anyone can check. Nothing to download.">
+<meta name="twitter:card" content="summary">
+<link rel="alternate" hreflang="es-AR" href="/landing.html">
+<link rel="alternate" hreflang="en" href="/landing-en.html">
+<link rel="alternate" hreflang="x-default" href="/landing.html">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231F2340'/%3E%3Ccircle cx='32' cy='32' r='17' fill='%23FFC629'/%3E%3Cellipse cx='32' cy='32' rx='27' ry='8' fill='none' stroke='%23fff' stroke-width='2.4' transform='rotate(-20 32 32)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/src/landing/landing.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "inLanguage": "en",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Do I need to download an app?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. You scan the QR code with your phone camera and La Vuelta opens in your browser. If you like, you can save your card to Apple Wallet or Google Wallet with one tap, like a cinema ticket. Nothing to install, no new password." }
+    },
+    {
+      "@type": "Question",
+      "name": "Is it free to play?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. You get one free ticket per shop every day, with no purchase needed. If you buy something, the shop can give you bonus tickets. We will never ask you to pay to claim a prize." }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I know the draw isn't rigged?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Before the first ticket goes in, we publish a sealed fingerprint of a secret number. When entries close, the full list of tickets is fixed and public. At the draw we reveal the number, and the winner comes from combining it with that list. Anyone can redo the calculation and get the same winner. Nobody can change the result at the last minute, not even us." }
+    },
+    {
+      "@type": "Question",
+      "name": "What data do you keep? Will you spam me?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Only what you need to play: your name, a WhatsApp number or email to sign in and tell you if you win, and your tickets. We don't sell your data. You only get messages from shops you follow, and you can turn them off with one tap." }
+    },
+    {
+      "@type": "Question",
+      "name": "What does it cost my shop?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Nothing. Joining is free: we give you a window sticker with your QR code and you use the phone you already have. The big prizes are paid for by brands that sponsor the draws, so you never pay for another shop's customer. If you want, you can donate a prize of your own and get featured." }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<!-- Shared SVG: the La Vuelta mark (brand D) and the 24px line icons. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="lvd-orb" cx=".34" cy=".3" r=".78">
+      <stop offset="0" stop-color="#FFF7DA"/><stop offset=".22" stop-color="#FFE07A"/><stop offset=".52" stop-color="#FFC629"/><stop offset=".82" stop-color="#F2A900"/><stop offset="1" stop-color="#D98C00"/>
+    </radialGradient>
+    <clipPath id="lvd-front" clipPathUnits="userSpaceOnUse"><rect x="-10" y="32" width="84" height="40"/></clipPath>
+  </defs>
+  <symbol id="lvd-mark" viewBox="0 0 64 64">
+    <g transform="rotate(-20 32 32)"><ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-ring,#1F2340)" stroke-width="2.4"/></g>
+    <circle cx="32" cy="32" r="19.5" style="fill:var(--m-orb,url(#lvd-orb))"/>
+    <ellipse cx="25.5" cy="23" rx="8.5" ry="4.6" transform="rotate(-32 25.5 23)" fill="#FFFFFF" style="opacity:var(--m-gloss,.6)"/>
+    <g transform="rotate(-20 32 32)" clip-path="url(#lvd-front)">
+      <ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-gap,#FFFFFF)" stroke-width="5.6"/>
+      <ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-ring,#1F2340)" stroke-width="2.4"/>
+      <circle cx="49" cy="39.3" r="3.6" style="fill:var(--m-dot,#1F2340);stroke:var(--m-gap,#FFFFFF)" stroke-width="1.6"/>
+    </g>
+  </symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h15A1.5 1.5 0 0 1 21 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5V14a2 2 0 0 0 0-4Z"/><path d="M15 6.5v11" stroke-dasharray="1.6 2.2"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8"/></symbol>
+  <symbol id="i-draw" viewBox="0 0 24 24"><circle cx="12" cy="11" r="7"/><path d="M9 21h6M12 18v3"/><circle cx="10" cy="12" r="1.6"/><circle cx="14.2" cy="9.4" r="1.6"/></symbol>
+  <symbol id="i-shop" viewBox="0 0 24 24"><path d="M4 9.5V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9.5M3 9.5l1.6-5h14.8l1.6 5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M10 20v-5h4v5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 3l2.2 1.6 2.7-.1.8 2.6 2.2 1.6-.9 2.6.9 2.6-2.2 1.6-.8 2.6-2.7-.1L12 21l-2.2-1.6-2.7.1-.8-2.6-2.2-1.6.9-2.6-.9-2.6 2.2-1.6.8-2.6 2.7.1Z"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7M12 8v12M12 8S10.5 4 8 4a2 2 0 0 0 0 4M12 8s1.5-4 4-4a2 2 0 0 1 0 4"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="i-nodownload" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/><path d="M4 4l16 16"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.3"/><path d="M2.8 19.5a6.2 6.2 0 0 1 12.4 0"/><path d="M15.5 5.4a3.3 3.3 0 0 1 0 6.3M17.5 14a6.2 6.2 0 0 1 3.7 5.5"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17M7 15h3"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 3v9M12 12l-3.5-3.5M12 12l3.5-3.5"/><path d="M4.5 14.5h4l1.5 2h4l1.5-2h4V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19Z"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21a6.5 6.5 0 0 0 6.5-6.5c0-4-3.5-6-4-10.5-2.5 1.5-4 4-4 6.5-1-1-1.5-2-1.5-3C7 9.5 5.5 12 5.5 14.5A6.5 6.5 0 0 0 12 21Z"/></symbol>
+  <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17h.01"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4M8.2 13.2l7.6 4"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M9.5 7.5H6.5a2 2 0 0 0-2 2v3h5v-5ZM9.5 12.5c0 2.5-1.5 4-4 4.5M19.5 7.5h-3a2 2 0 0 0-2 2v3h5v-5ZM19.5 12.5c0 2.5-1.5 4-4 4.5"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav-wrap">
+  <nav class="nav wrap" aria-label="Main">
+    <a class="lockup" href="#top" aria-label="La Vuelta, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
+    <ul class="nav-links">
+      <li><a href="#how-it-works">How it works</a></li>
+      <li><a href="#fair-draw">Fair draw</a></li>
+      <li><a href="#shops">For shops</a></li>
+      <li><a href="#brands">For brands</a></li>
+      <li><a href="#faq">FAQ</a></li>
+    </ul>
+    <div class="nav-right">
+      <div class="lang" aria-label="Language"><a href="/landing.html" lang="es-AR" hreflang="es-AR" title="Español">ES</a><a href="/landing-en.html" aria-current="true" lang="en" hreflang="en">EN</a></div>
+      <a class="btn btn-primary btn-sm nav-cta" href="/">Play now</a>
+    </div>
+  </nav>
+</header>
+
+<main id="main">
+
+<!-- ============================== HERO ============================== -->
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow">Starting in Villa del Parque, Buenos Aires</p>
+      <h1 id="hero-title">Take a spin around your barrio and <span class="gold">win prizes</span></h1>
+      <p class="lead">Scan the QR code in local shop windows, collect free tickets and choose which prize draw to enter. Live draw every Thursday at 9 pm.</p>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="/">Play now <svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn-secondary" href="#comercio-form" data-scroll-to="comercio-form">I run a shop</a>
+      </div>
+      <ul class="hero-points" aria-label="Key points">
+        <li><svg class="ic" aria-hidden="true"><use href="#i-nodownload"/></svg>Nothing to download</li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg>One free ticket per shop, every day</li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>A draw anyone can check</li>
+      </ul>
+    </div>
+
+    <!-- Product visual built in HTML/CSS (brand D). Example data, not real traction. The app itself is in Spanish. -->
+    <div class="stage" aria-hidden="true">
+      <div class="orb-big"></div>
+
+      <div class="card kpi stage-kpi">
+        <div class="top"><span class="t">New faces this week</span><span class="tile t-sol"><svg class="ic"><use href="#i-users"/></svg></span></div>
+        <div class="n">38</div>
+        <div class="row"><span class="delta up">▲ 12.4%</span><span>vs. 34 last week</span></div>
+      </div>
+
+      <div class="phone">
+        <div class="screen">
+          <div class="status"><span>9:41</span><span>Villa del Parque</span></div>
+          <div class="ph-head">
+            <div class="hi">Hi,<b>Sofi</b></div>
+            <div class="av">S</div>
+          </div>
+          <div class="ph-body">
+            <div class="card kpi ph-kpi">
+              <div class="top"><span class="t">Your tickets this week</span><span class="tile t-sol"><svg class="ic"><use href="#i-ticket"/></svg></span></div>
+              <div class="n">14</div>
+              <div class="row"><span class="delta up">+3 today</span><span>at 4 shops</span></div>
+              <div class="route-l">3 of 5 stops on the vermouth route</div>
+              <div class="segs"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+            </div>
+            <div class="mini-ticket">
+              <div class="mt-main">
+                <span class="tag">Free ticket</span>
+                <div class="serial"><small>No.</small>4821</div>
+                <div class="mt-shop">The corner café</div>
+              </div>
+              <div class="mt-stub"><svg class="mark" viewBox="0 0 64 64"><use href="#lvd-mark"/></svg><b>+1</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="raffle stage-raffle">
+        <div class="art"><span class="chip live">Live Thursday 9 pm</span></div>
+        <div class="body">
+          <div class="sp"><span class="av">VP</span>Prize from a local shop</div>
+          <h3>Picada and vermouth for 4</h3>
+          <div class="stats">
+            <div><div class="l">Your tickets</div><div class="v">4</div></div>
+            <div><div class="l">In the draw</div><div class="v">168</div></div>
+            <div><div class="l">Your odds</div><div class="v">1 in 42</div></div>
+          </div>
+          <div class="meter"><i></i></div>
+          <div class="fair"><svg class="ic"><use href="#i-check"/></svg>Fair, checkable draw</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== HOW IT WORKS ============================== -->
+<section class="section" id="how-it-works" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">For neighbours</p>
+      <h2 id="how-title">One rule: scan and collect</h2>
+      <p class="lead">Every shop you visit gives you tickets. You decide which prize to put them towards.</p>
+    </div>
+    <div class="steps">
+      <article class="card step">
+        <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-scan"/></svg></span>
+        <h3>Scan the QR in the window</h3>
+        <p>Look for the La Vuelta sticker at the bakery, the café or the greengrocer. Point your camera at it and you're in.</p>
+      </article>
+      <article class="card step">
+        <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg></span>
+        <h3>Collect tickets</h3>
+        <p>One free ticket per shop every day, no purchase needed. Buy something and you get bonus tickets. Finish a route of shops for even more.</p>
+      </article>
+      <article class="card step">
+        <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg></span>
+        <h3>Choose your draw</h3>
+        <p>There are several prizes each week. You see how many tickets are in each one and your odds, live, like "1 in 42". Put your tickets where you want.</p>
+      </article>
+      <article class="card step step-dark">
+        <span class="tile t-dark"><svg class="ic" aria-hidden="true"><use href="#i-live"/></svg></span>
+        <h3>Thursday 9 pm, live draw</h3>
+        <p>Every Thursday we draw live from a different local shop. If you win, we let you know and you enjoy your prize at the weekend.</p>
+      </article>
+    </div>
+
+    <div class="daily card">
+      <div class="daily-head">
+        <h3>Something new every day</h3>
+        <p>Tickets are used up each week, but your stamps and routes stay with you.</p>
+      </div>
+      <ul class="chips">
+        <li class="chip"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg>Daily streak: check in 7 days in a row for bonus tickets</li>
+        <li class="chip"><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg>Shop of the day with double tickets</li>
+        <li class="chip"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg>Barrio question of the day</li>
+        <li class="chip"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg>Invite a friend and you both earn</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== NO DOWNLOAD ============================== -->
+<section class="section section-white" id="no-download" aria-labelledby="nd-title">
+  <div class="wrap split">
+    <div>
+      <p class="kicker">The first thing people ask</p>
+      <h2 id="nd-title">Nothing to download</h2>
+      <p class="lead">Nobody wants another app on their phone. So La Vuelta opens in your browser the moment you scan the QR code. Nothing to install, no new password.</p>
+      <ul class="ticks">
+        <li><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg><span><b>Just your phone camera.</b> Point it at the QR code and it opens.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg><span><b>Your card lives on your phone.</b> Save it to Apple Wallet or Google Wallet with one tap if you like. No paper card to lose.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span><b>Only the updates that matter.</b> How many tickets you have, when the draw is, and whether you won.</span></li>
+      </ul>
+    </div>
+    <figure class="quote-card card">
+      <svg class="ic q-ic" aria-hidden="true"><use href="#i-quote"/></svg>
+      <blockquote>"I'm interested in the idea but really don't want customers to have to download another app."</blockquote>
+      <figcaption>A shop owner on r/smallbusiness</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================== FAIR DRAW ============================== -->
+<section class="section" id="fair-draw" aria-labelledby="fair-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">A fair draw</p>
+      <h2 id="fair-title">"Is it rigged?" Here you can check for yourself</h2>
+      <p class="lead">In Argentina, people assume online giveaways go to the owner's friend, or that the prize never shows up. Here is what people say on Reddit when someone asks about sorteos:</p>
+    </div>
+
+    <div class="quotes">
+      <figure class="card quote">
+        <blockquote lang="es-AR">"Dicen que están arreglado? Los leo"</blockquote>
+        <p class="q-tr">"They say they're rigged? Tell me."</p>
+        <figcaption>r/AskArgentina</figcaption>
+      </figure>
+      <figure class="card quote">
+        <blockquote lang="es-AR">"ganó una mina con 2 comentarios (y el growshop la seguía xd)"</blockquote>
+        <p class="q-tr">"A girl with 2 comments won (and the shop followed her, lol)."</p>
+        <figcaption>r/AskArgentina</figcaption>
+      </figure>
+      <figure class="card quote">
+        <blockquote lang="es-AR">"una vez gané en un sorteo de instagram una maceta personalizada... y me ghostiaron nomás"</blockquote>
+        <p class="q-tr">"I once won a custom plant pot in an Instagram giveaway... and they just ghosted me."</p>
+        <figcaption>r/argentina</figcaption>
+      </figure>
+    </div>
+
+    <div class="fair-grid">
+      <div class="card fair-card">
+        <h3>What we do differently</h3>
+        <ul class="ticks">
+          <li><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span><b>Every ticket is visible.</b> You see how many are in each draw and your odds, live.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span><b>The prize is locked in before the draw.</b> It goes straight to the winner, so nobody has to remember to send it.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span><b>Nobody can flood a draw.</b> There's a limit of 50 tickets per person in each draw.</span></li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span><b>Nobody can change the winner at the last minute.</b> Not even us.</span></li>
+        </ul>
+        <a class="link-arrow" href="#how-to-verify" data-open-details="how-to-verify">See how to check a draw <svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </div>
+
+      <details class="card verify" id="how-to-verify">
+        <summary><span>How to check a draw, in plain words</span><svg class="ic chev" aria-hidden="true"><use href="#i-arrow"/></svg></summary>
+        <ul class="verify-list">
+          <li><span class="tile t-azul"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span><p><b>Before the first ticket goes in,</b> we publish a sealed fingerprint of a secret number. From then on we can't change it.</p></li>
+          <li><span class="tile t-azul"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg></span><p><b>Entries close on Thursday at 8 pm.</b> The full list of tickets is fixed and anyone can see it, so you can check your own tickets are there.</p></li>
+          <li><span class="tile t-azul"><svg class="ic" aria-hidden="true"><use href="#i-draw"/></svg></span><p><b>At 9 pm, live, we reveal the number.</b> The winner comes from combining that number with the list. Anyone can redo the calculation and get the same winner.</p></li>
+          <li><span class="tile t-azul"><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg></span><p><b>If we never reveal it, the draw is cancelled</b> and the prize goes back to whoever put it up. Cheating gets us nothing.</p></li>
+        </ul>
+        <p class="verify-foot"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Recorded on a public network: every draw has a link you can use to check it.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== FOR SHOPS ============================== -->
+<section class="section section-white" id="shops" aria-labelledby="shops-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">For shops</p>
+      <h2 id="shops-title">Bring in the neighbours who don't know you yet</h2>
+      <p class="lead">Most loyalty schemes reward people who would have come anyway. La Vuelta sends you the customers of other shops in the barrio, who are out completing their route.</p>
+    </div>
+
+    <div class="shops-grid">
+      <div class="features">
+        <article class="feature">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg></span>
+          <div><h3>Free for your shop</h3><p>We give you a window sticker and you use the phone you already have. No monthly fee, no hardware.</p></div>
+        </article>
+        <article class="feature">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg></span>
+          <div><h3>New faces, not just regulars</h3><p>Tickets from any shop go into the same draws, so trying somewhere new is worth it. Routes move people from one shop to the next.</p></div>
+        </article>
+        <article class="feature">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-scan"/></svg></span>
+          <div><h3>No extra work at the till</h3><p>The customer scans the QR code and that's it. If they buy something, you tap one button and a code appears for their bonus tickets. The queue keeps moving.</p></div>
+        </article>
+        <article class="feature">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg></span>
+          <div><h3>Messages to your followers</h3><p>"Happy hour 6 to 8 pm, double tickets." Send it from your phone and it reaches everyone who follows you. Handy for a slow Tuesday.</p></div>
+        </article>
+        <article class="feature">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></span>
+          <div><h3>A simple dashboard</h3><p>Scans per day, new faces and how many come back. Big numbers, no spreadsheets.</p></div>
+        </article>
+        <article class="feature">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg></span>
+          <div><h3>Brands pay for the prizes</h3><p>The big draws are funded by sponsors. You never pay for another shop's customer. If you like, donate a prize of your own and get featured.</p></div>
+        </article>
+      </div>
+
+      <div class="shops-side">
+        <!-- Dashboard preview, example data -->
+        <div class="dash-card card" aria-label="Example of the shop dashboard">
+          <div class="dash-top">
+            <div class="lockup sm"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">Your shop</span></div>
+            <span class="pill-sm">Example view</span>
+          </div>
+          <div class="dash-kpis">
+            <div class="kpi mini">
+              <span class="t">Scans this week</span>
+              <div class="n">1,284</div>
+              <span class="delta up">▲ 12.4%</span>
+            </div>
+            <div class="kpi mini">
+              <span class="t">New faces</span>
+              <div class="n">38</div>
+              <span class="delta up">▲ 4</span>
+            </div>
+          </div>
+          <div class="bars" role="img" aria-label="Scans per day. The best day was Thursday, with 312.">
+            <div class="b"><i style="height:38%"></i><span>Mon</span></div>
+            <div class="b"><i style="height:30%"></i><span>Tue</span></div>
+            <div class="b"><i style="height:52%"></i><span>Wed</span></div>
+            <div class="b on"><em class="v">312</em><i style="height:88%"></i><span>Thu</span></div>
+            <div class="b"><i style="height:64%"></i><span>Fri</span></div>
+            <div class="b"><i style="height:72%"></i><span>Sat</span></div>
+            <div class="b"><i style="height:44%"></i><span>Sun</span></div>
+          </div>
+          <p class="dash-tip">Your best day was Thursday: 312 scans. Shall we try double tickets on Tuesday?</p>
+        </div>
+
+        <figure class="quote-card card">
+          <svg class="ic q-ic" aria-hidden="true"><use href="#i-quote"/></svg>
+          <blockquote>"it was just the same regulars that came anyway. We decided to stop it after about a year"</blockquote>
+          <figcaption>A restaurant owner on their loyalty scheme, r/restaurantowners</figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div class="center-cta">
+      <a class="btn btn-dark" href="#comercio-form" data-scroll-to="comercio-form">Add your shop for free</a>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== SPONSORS ============================== -->
+<section class="section" id="brands" aria-labelledby="brands-title">
+  <div class="wrap">
+    <div class="promo sponsor">
+      <div class="sponsor-copy">
+        <p class="k">For brands</p>
+        <h2 id="brands-title">Got a brand? Put up a prize</h2>
+        <p>Your draw shows up across the barrio with your name on it. Every ticket entered comes from a neighbour who walked into a local shop to earn it.</p>
+        <ul class="sponsor-points">
+          <li><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg>See how many tickets enter your draw, a number anyone can check</li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg>Your prize is locked in until the draw and goes straight to the winner</li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg>Put your name on a route, like "the vermouth route"</li>
+        </ul>
+        <a class="btn btn-primary" href="#comercio-form" data-scroll-to="comercio-form" data-rubro="Marca o sponsor">I want to put up a prize</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== BARRIO ============================== -->
+<section class="section section-white" id="barrio" aria-labelledby="barrio-title">
+  <div class="wrap split">
+    <div>
+      <p class="kicker">One barrio at a time</p>
+      <h2 id="barrio-title">Starting in Villa del Parque</h2>
+      <p class="lead">Neighbourhood draws work because people know each other. So we start in one barrio of Buenos Aires, shop by shop, and then come to yours.</p>
+      <a class="btn btn-secondary" href="#vecino-form" data-scroll-to="vecino-form">Tell me when it reaches my barrio</a>
+    </div>
+    <ul class="barrios card" aria-label="Barrios">
+      <li class="now"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg><b>Villa del Parque</b><span class="pill now-pill">Now</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>Agronomía<span class="pill">Coming soon</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>Villa Devoto<span class="pill">Coming soon</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>Villa Santa Rita<span class="pill">Coming soon</span></li>
+      <li><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>Palermo<span class="pill">Coming soon</span></li>
+      <li class="yours"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg>Yours?<span class="pill">Tell us</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================== FORMS ============================== -->
+<section class="section" id="join" aria-labelledby="join-title">
+  <div class="wrap">
+    <div class="section-head center">
+      <p class="kicker">Join</p>
+      <h2 id="join-title">We'll let you know when it starts</h2>
+      <p class="lead">Leave your details and we'll get in touch. It takes a minute.</p>
+    </div>
+
+    <div class="forms">
+      <form class="card lead-form" id="vecino-form" data-type="vecino" novalidate>
+        <div class="form-head">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg></span>
+          <div><h3>I want to play</h3><p>We'll tell you when there are shops and prizes in your barrio.</p></div>
+        </div>
+        <div class="fields">
+          <div class="field">
+            <label for="v-name">Name</label>
+            <input id="v-name" name="name" type="text" autocomplete="given-name" required maxlength="80" placeholder="Sofi">
+          </div>
+          <div class="field">
+            <label for="v-contact">WhatsApp or email</label>
+            <input id="v-contact" name="contact" type="text" autocomplete="email" inputmode="email" required maxlength="120" placeholder="+54 11 2345 6789 or your email">
+          </div>
+          <div class="field">
+            <label for="v-barrio">Barrio</label>
+            <input id="v-barrio" name="barrio" type="text" list="barrios-list" required maxlength="80" value="Villa del Parque">
+          </div>
+          <div class="hp" aria-hidden="true">
+            <label for="v-website">Leave this field empty</label>
+            <input id="v-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <label class="consent"><input type="checkbox" name="consent" required><span>I agree to La Vuelta contacting me</span></label>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">Keep me posted</button>
+        <div class="form-success" hidden tabindex="-1">
+          <span class="tile t-ok"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h3>All set<span data-name></span>!</h3>
+          <p>We'll message you when La Vuelta reaches your barrio. If you're around Villa del Parque, you can already play.</p>
+          <a class="btn btn-secondary btn-sm" href="/">Open La Vuelta</a>
+        </div>
+      </form>
+
+      <form class="card lead-form" id="comercio-form" data-type="comercio" novalidate>
+        <div class="form-head">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg></span>
+          <div><h3>I run a shop or a brand</h3><p>Free for shops. We'll drop by with the sticker and show you the dashboard.</p></div>
+        </div>
+        <div class="fields">
+          <div class="field">
+            <label for="c-business">Business name</label>
+            <input id="c-business" name="business" type="text" autocomplete="organization" required maxlength="100" placeholder="The corner café">
+          </div>
+          <div class="field">
+            <label for="c-category">Type of business</label>
+            <select id="c-category" name="category" required>
+              <option value="" selected disabled>Pick one</option>
+              <option value="Café o bar">Café or bar</option>
+              <option value="Vermutería o restaurante">Vermouth bar or restaurant</option>
+              <option value="Panadería">Bakery</option>
+              <option value="Heladería">Ice cream shop</option>
+              <option value="Verdulería o almacén">Greengrocer or corner store</option>
+              <option value="Kiosco">Kiosk</option>
+              <option value="Librería o cultura">Bookshop or culture</option>
+              <option value="Marca o sponsor">Brand or sponsor</option>
+              <option value="Otro">Other</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c-contact">WhatsApp or email</label>
+            <input id="c-contact" name="contact" type="text" autocomplete="email" inputmode="email" required maxlength="120" placeholder="+54 11 2345 6789 or your email">
+          </div>
+          <div class="field">
+            <label for="c-barrio">Barrio</label>
+            <input id="c-barrio" name="barrio" type="text" list="barrios-list" required maxlength="80" value="Villa del Parque">
+          </div>
+          <div class="hp" aria-hidden="true">
+            <label for="c-website">Leave this field empty</label>
+            <input id="c-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <label class="consent"><input type="checkbox" name="consent" required><span>I agree to La Vuelta contacting me</span></label>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">Add my business</button>
+        <div class="form-success" hidden tabindex="-1">
+          <span class="tile t-ok"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h3>Thanks<span data-name></span>!</h3>
+          <p>We'll be in touch in the next few days to drop by with the sticker. It's free and takes five minutes.</p>
+        </div>
+      </form>
+      <datalist id="barrios-list">
+        <option value="Villa del Parque"></option>
+        <option value="Agronomía"></option>
+        <option value="Villa Devoto"></option>
+        <option value="Villa Santa Rita"></option>
+        <option value="Villa Mitre"></option>
+        <option value="Paternal"></option>
+        <option value="Palermo"></option>
+        <option value="Caballito"></option>
+        <option value="Almagro"></option>
+        <option value="Flores"></option>
+      </datalist>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== FAQ ============================== -->
+<section class="section section-white" id="faq" aria-labelledby="faq-title">
+  <div class="wrap faq-wrap">
+    <div class="section-head">
+      <p class="kicker">FAQ</p>
+      <h2 id="faq-title">What people ask us</h2>
+    </div>
+    <div class="faq">
+      <details class="faq-item">
+        <summary>Do I need to download an app?</summary>
+        <p>No. You scan the QR code with your phone camera and La Vuelta opens in your browser. If you like, you can save your card to Apple Wallet or Google Wallet with one tap, like a cinema ticket. Nothing to install, no new password.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Is it free to play?</summary>
+        <p>Yes. You get one free ticket per shop every day, with no purchase needed. If you buy something, the shop can give you bonus tickets. We will never ask you to pay to claim a prize.</p>
+      </details>
+      <details class="faq-item">
+        <summary>How do I know the draw isn't rigged?</summary>
+        <p>Before the first ticket goes in, we publish a sealed fingerprint of a secret number. When entries close, the full list of tickets is fixed and public. At the draw we reveal the number, and the winner comes from combining it with that list. Anyone can redo the calculation and get the same winner. Nobody can change the result at the last minute, not even us. <a href="#how-to-verify" data-open-details="how-to-verify">See how to check a draw</a></p>
+      </details>
+      <details class="faq-item">
+        <summary>What data do you keep? Will you spam me?</summary>
+        <p>Only what you need to play: your name, a WhatsApp number or email to sign in and tell you if you win, and your tickets. We don't sell your data. You only get messages from shops you follow, and you can turn them off with one tap.</p>
+      </details>
+      <details class="faq-item">
+        <summary>What does it cost my shop?</summary>
+        <p>Nothing. Joining is free: we give you a window sticker with your QR code and you use the phone you already have. The big prizes are paid for by brands that sponsor the draws, so you never pay for another shop's customer. If you want, you can donate a prize of your own and get featured.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot card">
+      <div class="foot-brand">
+        <a class="lockup" href="#top" aria-label="La Vuelta, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
+        <p>Take a spin around your barrio and win prizes.</p>
+      </div>
+      <ul class="foot-links">
+        <li><a href="/">Play (in Spanish)</a></li>
+        <li><a href="#comercio-form" data-scroll-to="comercio-form">Add your shop</a></li>
+        <li><a href="#vecino-form" data-scroll-to="vecino-form">Contact</a></li>
+      </ul>
+    </div>
+    <div class="legal">
+      <p><b>No purchase necessary to enter</b> (sorteos sin obligación de compra). One free ticket per participating shop, every day. The rules for each draw are published before it opens.</p>
+      <p>Made in Buenos Aires · © <span id="year">2026</span> La Vuelta</p>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="/src/landing/landing.ts"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "la-vuelta-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "La Vuelta player app and operator panel (Vite). Talks to Cardano preprod through a local proxy that keeps the provider key server-side.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx server/prod.ts",
+    "serve": "npm run build && npm run start"
+  },
+  "dependencies": {
+    "@contracts-library/meshjs": "^0.2.0",
+    "@meshsdk/core": "2.0.1",
+    "@meshsdk/core-cst": "^2.0.1",
+    "@noble/hashes": "^1.8.2",
+    "la-vuelta-off-chain": "file:../off-chain"
+  },
+  "devDependencies": {
+    "dotenv": "^16.4.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0",
+    "vite": "^6.0.0",
+    "vite-plugin-node-polyfills": "^0.23.0"
+  }
+}

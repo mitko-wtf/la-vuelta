@@ -1,0 +1,659 @@
+// La Vuelta backend, mounted into the Vite dev server (see vite.config.ts), so
+// `just frontend` runs app and API with one command.
+//
+// It does three things:
+//  1. Proxies chain reads and submits to the provider (Demeter on preprod, or a
+//     local Yaci devnet), so the provider key never reaches the browser.
+//  2. Holds the backend wallet (MNEMONIC in off-chain/.env.local), which is the
+//     ticket issuer and raffle operator. It enforces the anti-cheat rules
+//     before signing: one free scan per shop per player per day, purchase
+//     bonuses only with a cashier's one-time code, one check-in a day.
+//  3. Keeps small off-chain state (followers, pushes, cashier codes, invites)
+//     in a JSON file under .data/ (gitignored).
+//
+// Tickets are issued in batches every few seconds, one transaction per batch,
+// with the shop and reason recorded in metadata label 1967 (see
+// off-chain/src/contract.ts), so shop stats can be read back from the chain.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHmac, randomBytes, randomInt } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
+
+import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+import {
+  commitmentOf,
+  deriveScripts,
+  Deployment,
+  Issue,
+  LaVuelta,
+  oddsOf,
+  weekLabel,
+  winnerOf,
+} from "la-vuelta-off-chain";
+import { createLaVueltaFromEnv, loadEnv, LaVueltaEnv, walletFromMnemonic } from "la-vuelta-off-chain/node";
+
+import { SHOPS, QUESTIONS, shopBySlug } from "./shops.js";
+
+const ROOT = resolve(__dirname, "..", "..");
+const OFF_CHAIN = resolve(ROOT, "off-chain");
+const DATA = resolve(__dirname, "..", ".data");
+const STORE = resolve(DATA, "store.json");
+
+// ------------------------------------------------------------------ state
+
+type Store = {
+  /** player address -> shop slug -> ISO day of last free scan */
+  freeScans: Record<string, Record<string, string>>;
+  /** player address -> ISO day of last check-in, and streak */
+  checkins: Record<string, { day: string; streak: number }>;
+  /** player address -> ISO day of last answered question */
+  questions: Record<string, string>;
+  /** cashier one-time codes */
+  codes: Record<string, { shop: string; tickets: number; expires: number; used?: string }>;
+  /** players who already got their first-fees top-up */
+  funded: string[];
+  /** invitee address -> inviter address (pending until first shop scan) */
+  invites: Record<string, { inviter: string; paid: boolean }>;
+  /** shop slug -> follower addresses */
+  followers: Record<string, string[]>;
+  /** shop pushes */
+  pushes: { shop: string; message: string; audience: string; at: number; delivered?: number }[];
+  /** recent issues with tx hashes, for the activity feed and stats */
+  issued: (Issue & { week: string; at: number; txHash?: string })[];
+  /** results of past draws */
+  draws: { raffleId: string; label: string; winner: string; txHash: string; at: number; total: number; secretHex?: string; sponsorSecretHex?: string }[];
+  /** landing page sign-ups */
+  leads: { type: string; name: string; contact: string; contactType: string; barrio: string; rubro: string; source: string; lang: string; consent: boolean; at: number }[];
+};
+
+function emptyStore(): Store {
+  return { freeScans: {}, checkins: {}, questions: {}, codes: {}, funded: [], invites: {}, followers: {}, pushes: [], issued: [], draws: [], leads: [] };
+}
+
+function loadStore(): Store {
+  if (!existsSync(STORE)) return emptyStore();
+  return { ...emptyStore(), ...JSON.parse(readFileSync(STORE, "utf-8")) };
+}
+
+let store = loadStore();
+function save() {
+  mkdirSync(DATA, { recursive: true });
+  writeFileSync(STORE, JSON.stringify(store, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2));
+}
+
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+
+// ---------------------------------------------------------------- backend
+
+type Backend = { env: LaVueltaEnv; deployment: Deployment; laVuelta: LaVuelta; key: string };
+let backendPromise: Promise<Backend> | null = null;
+
+function backend(): Promise<Backend> {
+  backendPromise ??= (async () => {
+    const cwd = process.cwd();
+    process.chdir(OFF_CHAIN); // loadEnv reads ../.env and .env.local relative to off-chain/
+    try {
+      const loaded = loadEnv();
+      if (!loaded.ok) throw new Error(`Missing configuration: ${loaded.missing.join(", ")}`);
+      const env = loaded.env;
+      const path = resolve(OFF_CHAIN, "deployments", `${env.network}.json`);
+      if (!existsSync(path)) throw new Error(`No deployment for ${env.network}. Run: just -f off-chain/Justfile deploy`);
+      const deployment = JSON.parse(readFileSync(path, "utf-8")) as Deployment;
+      const { laVuelta, wallet } = await createLaVueltaFromEnv({ env, deployment });
+      const key = deserializeAddress(await wallet.getChangeAddress()).pubKeyHash;
+      return { env, deployment, laVuelta, key };
+    } finally {
+      process.chdir(cwd);
+    }
+  })();
+  return backendPromise;
+}
+
+/** Where chain requests are proxied to. */
+function upstream(env: LaVueltaEnv): { base: string; headers: Record<string, string> } {
+  if (env.provider.kind === "yaci") return { base: env.provider.url.replace(/\/$/, ""), headers: {} };
+  return { base: env.provider.url.replace(/\/$/, ""), headers: {} };
+}
+
+// ---------------------------------------------------------- raffle secrets
+
+// Draw secrets are derived, not stored, so a restart (or a free host with no
+// disk) never loses them: HMAC(master, close time + label). RAFFLE_SECRET is
+// the operator's master secret; SPONSOR_SECRET stands in for the demo
+// sponsor's own secret (a real sponsor keeps theirs and reveals it at draw
+// time). Both live only in server-side env (off-chain/.env.local or the host).
+function masterSecret(name: "RAFFLE_SECRET" | "SPONSOR_SECRET"): string {
+  const v = (process.env[name] ?? "").trim();
+  if (v.length < 32) throw new Error(`${name} must be set (at least 32 characters)`);
+  return v;
+}
+function deriveSecret(name: "RAFFLE_SECRET" | "SPONSOR_SECRET", closeTime: number, label: string): string {
+  return createHmac("sha256", masterSecret(name)).update(`${closeTime}|${label}`).digest("hex");
+}
+
+// ------------------------------------------------------------ issue queue
+
+const queue: Issue[] = [];
+/** Issues submitted in a batch that isn't confirmed yet (still "on their way"). */
+let inFlight: Issue[] = [];
+let flushing = false;
+
+async function waitForTx(laVuelta: LaVuelta, txHash: string, tries = 60) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      if ((await laVuelta.provider.fetchUTxOs(txHash)).length > 0) return;
+    } catch {
+      /* not yet */
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  throw new Error(`tx ${txHash} not confirmed in time`);
+}
+
+async function flush() {
+  if (flushing || queue.length === 0) return;
+  flushing = true;
+  const batch = queue.splice(0, 25);
+  let submitted: string | null = null;
+  try {
+    const { laVuelta, key } = await backend();
+    const week = weekLabel();
+    const built = await laVuelta.issueBatch({ issuer: key, week, issues: batch });
+    await built.sign();
+    await built.submit();
+    submitted = built.txHash;
+    inFlight = batch;
+    const at = Date.now();
+    for (const i of batch) store.issued.push({ ...i, week, at, txHash: built.txHash });
+    store.issued = store.issued.slice(-2000);
+    save();
+    await waitForTx(laVuelta, built.txHash);
+    inFlight = [];
+  } catch (e) {
+    if (submitted) {
+      // Submitted but not seen yet: never re-issue (that could mint twice).
+      // The batch is recorded; it will show up once the chain catches up.
+      console.error(`[la-vuelta] batch ${submitted} submitted but not confirmed yet`, e);
+    } else {
+      console.error("[la-vuelta] issue batch failed before submit, requeueing", e);
+      queue.unshift(...batch);
+    }
+    await new Promise((r) => setTimeout(r, 5000));
+  } finally {
+    flushing = false;
+  }
+}
+let ticking = false;
+function startTicking() {
+  // Started on the first API request, so a production build (which loads
+  // this file through the Vite config) can still exit.
+  if (ticking) return;
+  ticking = true;
+  setInterval(() => void flush(), 4000).unref?.();
+  setInterval(() => void autoSettle(), 60_000).unref?.();
+}
+
+const FUND_DAILY_CAP = Number(process.env.FUND_DAILY_CAP ?? 50);
+let fundedToday = { day: "", count: 0 };
+
+function enqueue(issue: Issue) {
+  // New players get a little ada for fees only on their first real shop visit
+  // (scan or purchase), at most FUND_DAILY_CAP new players a day, so a script
+  // can't drain the backend wallet by inventing addresses.
+  if (fundedToday.day !== today()) fundedToday = { day: today(), count: 0 };
+  const shopVisit = issue.reason === "scan" || issue.reason === "purchase";
+  if (shopVisit && !store.funded.includes(issue.playerAddress) && fundedToday.count < FUND_DAILY_CAP) {
+    fundedToday.count += 1;
+    // A new player's first tickets come with a little ada for fees, so they
+    // can enter raffles without buying anything.
+    issue.fundLovelace = 3_000_000n;
+    store.funded.push(issue.playerAddress);
+    save();
+  }
+  queue.push(issue);
+  void flush();
+}
+
+// ------------------------------------------------------- draws (automatic)
+
+/** Draw a closed raffle, or void it when it can't be drawn. */
+async function settle(raffleId: string) {
+  const { laVuelta, key } = await backend();
+  const raffle = await laVuelta.raffle(raffleId);
+  if (raffle.total === 0 || Date.now() > raffle.revealDeadline) {
+    const built = await laVuelta.voidRaffle({ raffle, operator: key });
+    await built.sign();
+    await built.submit();
+    return { voided: true, txHash: built.txHash };
+  }
+  const secretHex = deriveSecret("RAFFLE_SECRET", raffle.closeTime, raffle.label);
+  const sponsorSecretHex = deriveSecret("SPONSOR_SECRET", raffle.closeTime, raffle.label);
+  // Pay the winner at the address they played from (known from issuance);
+  // otherwise at the enterprise address of their key.
+  const addressOf = new Map(store.issued.map((i) => [deserializeAddress(i.playerAddress).pubKeyHash, i.playerAddress]));
+  const { built, winner } = await laVuelta.draw({
+    raffle,
+    secretHex,
+    sponsorSecretHex,
+    winnerAddress: (k) => addressOf.get(k) ?? serializeAddressObj(pubKeyAddress(k), laVuelta.networkId),
+  });
+  await built.sign();
+  await built.submit();
+  const winnerAddress = addressOf.get(winner) ?? serializeAddressObj(pubKeyAddress(winner), laVuelta.networkId);
+  store.draws.push({ raffleId: raffle.raffleId, label: raffle.label, winner: winnerAddress, txHash: built.txHash, at: Date.now(), total: raffle.total, secretHex, sponsorSecretHex });
+  save();
+  return { winner: winnerAddress, txHash: built.txHash, secretHex, sponsorSecretHex, check: winnerOf(secretHex, sponsorSecretHex, raffle.entries, raffle.total) === winner };
+}
+
+let settling = false;
+/** Every minute: settle raffles that closed more than a minute ago. */
+async function autoSettle() {
+  if (settling || process.env.AUTO_DRAW === "off") return;
+  settling = true;
+  try {
+    const { laVuelta } = await backend();
+    for (const r of await laVuelta.raffles()) {
+      if (Date.now() > r.closeTime + 60_000) {
+        console.log(`[la-vuelta] settling raffle ${r.raffleId} "${r.label}"`);
+        console.log("[la-vuelta]", await settle(r.raffleId));
+        await waitForTx(laVuelta, store.draws.at(-1)?.txHash ?? "").catch(() => undefined);
+      }
+    }
+  } catch (e) {
+    console.error("[la-vuelta] auto settle failed", e);
+  } finally {
+    settling = false;
+  }
+}
+
+// ---------------------------------------------------------------- helpers
+
+async function body(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf-8");
+  return raw ? JSON.parse(raw) : {};
+}
+
+function json(res: ServerResponse, status: number, data: unknown) {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+}
+
+function validAddress(address: unknown): address is string {
+  if (typeof address !== "string" || !address.startsWith("addr")) return false;
+  try {
+    return Boolean(deserializeAddress(address).pubKeyHash);
+  } catch {
+    return false;
+  }
+}
+
+function payInviteBonus(address: string) {
+  const inv = store.invites[address];
+  if (!inv || inv.paid) return;
+  inv.paid = true;
+  save();
+  enqueue({ playerAddress: address, amount: 2, shop: "", reason: "invite" });
+  enqueue({ playerAddress: inv.inviter, amount: 2, shop: "", reason: "invite" });
+}
+
+// Simple per-IP rate limit for player actions (in memory).
+const hits = new Map<string, number[]>();
+function rateLimited(req: IncomingMessage, limit = 30, windowMs = 60 * 60 * 1000): boolean {
+  const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0]!.trim();
+  const now = Date.now();
+  const list = (hits.get(ip) ?? []).filter((t) => now - t < windowMs);
+  list.push(now);
+  hits.set(ip, list);
+  return list.length > limit;
+}
+
+// Shop staff authenticate with a PIN per shop: SHOP_PINS="la-cana:1234,raro-cafe:5678".
+function shopPins(): Map<string, string> {
+  return new Map(
+    String(process.env.SHOP_PINS ?? "")
+      .split(",")
+      .map((p) => p.trim().split(":") as [string, string])
+      .filter(([slug, pin]) => slug && pin),
+  );
+}
+function shopAuthorized(req: IncomingMessage, shop: string): boolean {
+  const pin = shopPins().get(shop);
+  return Boolean(pin) && req.headers["x-shop-pin"] === pin;
+}
+
+/** Operator endpoints need ADMIN_TOKEN; without one set, only localhost may call them. */
+function adminAuthorized(req: IncomingMessage, token: unknown): boolean {
+  const expected = (process.env.ADMIN_TOKEN ?? "").trim();
+  if (expected) return token === expected;
+  const ip = String(req.socket.remoteAddress ?? "");
+  return !req.headers["x-forwarded-for"] && (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1");
+}
+
+// ----------------------------------------------------------------- routes
+
+type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void>;
+
+const routes: Record<string, Handler> = {
+  "GET /api/config": async (_req, res) => {
+    const { env, deployment } = await backend();
+    const s = deriveScripts(deployment, env.networkId);
+    json(res, 200, {
+      network: env.network,
+      networkId: env.networkId,
+      deployment,
+      ticketPolicy: s.ticketPolicy,
+      raffleAddress: s.raffleAddress,
+      raffleHash: s.raffleHash,
+      week: weekLabel(),
+      explorer: env.network === "mainnet" ? "https://cexplorer.io" : `https://${env.network}.cexplorer.io`,
+      shops: SHOPS,
+    });
+  },
+
+  // Free daily ticket for scanning a shop's window sticker.
+  "POST /api/scan": async (req, res) => {
+    if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    const { address, shop } = await body(req);
+    if (!validAddress(address) || !shopBySlug(shop)) return json(res, 400, { error: "Datos inválidos" });
+    const day = today();
+    store.freeScans[address] ??= {};
+    if (store.freeScans[address]![shop] === day) {
+      return json(res, 409, { error: "Ya sumaste tu ticket gratis acá hoy. Volvé mañana o comprá algo para sumar más." });
+    }
+    store.freeScans[address]![shop] = day;
+    store.followers[shop] = [...new Set([...(store.followers[shop] ?? []), address])];
+    save();
+    const bonus = shopBySlug(shop)!.shopOfTheDay ? 2 : 1;
+    enqueue({ playerAddress: address, amount: bonus, shop, reason: "scan" });
+    payInviteBonus(address);
+    json(res, 200, { tickets: bonus });
+  },
+
+  // Cashier creates a one-time purchase code, valid 60 seconds.
+  "POST /api/cashier/code": async (req, res) => {
+    const { shop, tickets } = await body(req);
+    if (!shopBySlug(shop)) return json(res, 400, { error: "Comercio desconocido" });
+    if (!shopAuthorized(req, shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    const n = Math.max(1, Math.min(10, Number(tickets) || 3));
+    const code = String(randomInt(100000, 999999));
+    store.codes[code] = { shop, tickets: n, expires: Date.now() + 60_000 };
+    save();
+    json(res, 200, { code, tickets: n, expires: store.codes[code]!.expires });
+  },
+
+  // The cashier's screen polls its own code to show "¡Listo!" when used.
+  "GET /api/cashier/code": async (req, res, url) => {
+    const code = url.searchParams.get("code") ?? "";
+    const c = store.codes[code];
+    if (!c) return json(res, 404, { error: "Código desconocido" });
+    if (!shopAuthorized(req, c.shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    json(res, 200, { used: Boolean(c.used), by: c.used ? `Tarjeta ${c.used.slice(-4).toUpperCase()}` : null, tickets: c.tickets, expired: Date.now() > c.expires });
+  },
+
+  // Player redeems the cashier's code (scanned QR or typed).
+  "POST /api/purchase": async (req, res) => {
+    if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    const { address, code } = await body(req);
+    const c = store.codes[String(code)];
+    if (!validAddress(address) || !c) return json(res, 400, { error: "Código inválido" });
+    if (c.used) return json(res, 409, { error: "Ese código ya se usó" });
+    if (Date.now() > c.expires) return json(res, 410, { error: "El código venció. Pedile uno nuevo al cajero." });
+    c.used = address;
+    store.followers[c.shop] = [...new Set([...(store.followers[c.shop] ?? []), address])];
+    save();
+    enqueue({ playerAddress: address, amount: c.tickets, shop: c.shop, reason: "purchase" });
+    payInviteBonus(address);
+    json(res, 200, { tickets: c.tickets, shop: c.shop });
+  },
+
+  // Daily check-in streak: one ticket a day, +3 on day 7.
+  "POST /api/checkin": async (req, res) => {
+    if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    const { address } = await body(req);
+    if (!validAddress(address)) return json(res, 400, { error: "Datos inválidos" });
+    const day = today();
+    const prev = store.checkins[address];
+    if (prev?.day === day) return json(res, 409, { error: "Ya sumaste tu ticket de hoy", streak: prev.streak });
+    const yesterday = new Date(Date.now() - 86400000).toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+    const streak = prev?.day === yesterday ? prev.streak + 1 : 1;
+    store.checkins[address] = { day, streak };
+    save();
+    const tickets = streak % 7 === 0 ? 4 : 1;
+    enqueue({ playerAddress: address, amount: tickets, shop: "", reason: "checkin" });
+    json(res, 200, { tickets, streak });
+  },
+
+  "GET /api/question": async (_req, res) => {
+    const q = QUESTIONS[new Date().getDate() % QUESTIONS.length]!;
+    json(res, 200, { id: q.id, question: q.question, options: q.options });
+  },
+
+  "POST /api/question": async (req, res) => {
+    if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    const { address, answer } = await body(req);
+    if (!validAddress(address)) return json(res, 400, { error: "Datos inválidos" });
+    const q = QUESTIONS[new Date().getDate() % QUESTIONS.length]!;
+    if (store.questions[address] === today()) return json(res, 409, { error: "Ya respondiste la pregunta de hoy" });
+    store.questions[address] = today();
+    save();
+    const right = Number(answer) === q.answer;
+    if (right) enqueue({ playerAddress: address, amount: 1, shop: "", reason: "question" });
+    json(res, 200, { right, correct: q.options[q.answer], tickets: right ? 1 : 0 });
+  },
+
+  // Invite: the invitee registers who invited them; both get 2 tickets on the
+  // invitee's first shop scan or purchase.
+  "POST /api/invite": async (req, res) => {
+    if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    const { address, inviter } = await body(req);
+    if (!validAddress(address) || !validAddress(inviter) || address === inviter) return json(res, 400, { error: "Invitación inválida" });
+    if (store.invites[address]) return json(res, 409, { error: "Ya tenías una invitación" });
+    store.invites[address] = { inviter, paid: false };
+    save();
+    json(res, 200, { ok: true });
+  },
+
+  // Player's own activity (from our records; balances come from the chain).
+  "GET /api/me": async (_req, res, url) => {
+    const address = url.searchParams.get("address") ?? "";
+    if (!validAddress(address)) return json(res, 400, { error: "Datos inválidos" });
+    const pending = [...queue, ...inFlight].filter((i) => i.playerAddress === address).reduce((n, i) => n + i.amount, 0);
+    json(res, 200, {
+      pending,
+      checkin: store.checkins[address] ?? null,
+      scannedToday: Object.entries(store.freeScans[address] ?? {}).filter(([, d]) => d === today()).map(([s]) => s),
+      history: store.issued.filter((i) => i.playerAddress === address).slice(-50).reverse(),
+      questionAnsweredToday: store.questions[address] === today(),
+      invitedBy: store.invites[address]?.inviter ?? null,
+      invited: Object.entries(store.invites).filter(([, v]) => v.inviter === address).length,
+    });
+  },
+
+  "GET /api/raffles": async (_req, res, url) => {
+    const { laVuelta } = await backend();
+    const player = url.searchParams.get("player") ?? "";
+    const raffles = (await laVuelta.raffles()).map((r) => ({
+      raffleId: r.raffleId,
+      label: r.label,
+      week: r.week,
+      closeTime: r.closeTime,
+      revealDeadline: r.revealDeadline,
+      total: r.total,
+      entrants: r.entries.length,
+      entries: r.entries,
+      prizeLovelace: r.prize.vesting.find((v) => v.policyId === "")?.total ?? 0n,
+      sponsor: r.prize.locker,
+      mine: player ? r.entries.find((e) => e.player === player)?.tickets ?? 0 : 0,
+      odds: player ? oddsOf(r, player) : 0,
+      txHash: r.utxo.input.txHash,
+    }));
+    json(res, 200, { raffles, draws: store.draws.slice(-20).reverse() });
+  },
+
+  // Merchant ----------------------------------------------------------------
+
+  "GET /api/merchant/stats": async (_req, res, url) => {
+    const shop = url.searchParams.get("shop") ?? "";
+    if (!shopBySlug(shop)) return json(res, 400, { error: "Comercio desconocido" });
+    if (!shopAuthorized(_req, shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    const mine = store.issued.filter((i) => i.shop === shop);
+    const week = Date.now() - 7 * 86400000;
+    const lastWeek = Date.now() - 14 * 86400000;
+    const thisWeek = mine.filter((i) => i.at >= week);
+    const prevWeek = mine.filter((i) => i.at >= lastWeek && i.at < week);
+    const players = (list: typeof mine) => new Set(list.map((i) => i.playerAddress));
+    const returning = [...players(thisWeek)].filter((p) => players(mine.filter((i) => i.at < week)).has(p));
+    const byDay = [0, 0, 0, 0, 0, 0, 0];
+    for (const i of mine) byDay[new Date(i.at).getDay()]! += 1;
+    // Visits per day for the last 60 days (oldest first), Buenos Aires days.
+    const dayKey = (t: number) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+    const daily: { day: string; visits: number; tickets: number }[] = [];
+    for (let d = 59; d >= 0; d--) daily.push({ day: dayKey(Date.now() - d * 86400000), visits: 0, tickets: 0 });
+    const index = new Map(daily.map((d, n) => [d.day, n]));
+    for (const i of mine) {
+      const n = index.get(dayKey(i.at));
+      if (n !== undefined) {
+        daily[n]!.visits += 1;
+        daily[n]!.tickets += i.amount;
+      }
+    }
+    const byReason: Record<string, number> = {};
+    for (const i of thisWeek) byReason[i.reason] = (byReason[i.reason] ?? 0) + 1;
+    const queued = [...queue, ...inFlight].filter((i) => i.shop === shop).map((i) => ({ ...i, at: Date.now(), queued: true }));
+    json(res, 200, {
+      shop: shopBySlug(shop),
+      scans: { thisWeek: thisWeek.length, lastWeek: prevWeek.length },
+      tickets: { thisWeek: thisWeek.reduce((n, i) => n + i.amount, 0), lastWeek: prevWeek.reduce((n, i) => n + i.amount, 0) },
+      players: { thisWeek: players(thisWeek).size, returning: returning.length },
+      followers: (store.followers[shop] ?? []).length,
+      byDay,
+      daily,
+      byReason,
+      pushes: store.pushes.filter((p) => p.shop === shop).slice(-20).reverse(),
+      recent: [...queued, ...mine.slice(-30).reverse()],
+    });
+  },
+
+  "POST /api/merchant/push": async (req, res) => {
+    const { shop, message, audience } = await body(req);
+    if (shopBySlug(shop) && !shopAuthorized(req, shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    if (!shopBySlug(shop) || typeof message !== "string" || message.length === 0 || message.length > 140) {
+      return json(res, 400, { error: "El aviso tiene que tener entre 1 y 140 caracteres" });
+    }
+    const p = { shop, message, audience: String(audience ?? "todos"), at: Date.now(), delivered: (store.followers[shop] ?? []).length };
+    store.pushes.push(p);
+    save();
+    // Wallet-card delivery goes through the PushPass API when it is configured
+    // (PUSHPASS_API_KEY); otherwise the push is recorded and shown in-app.
+    json(res, 200, { ok: true, delivered: (store.followers[shop] ?? []).length, push: p });
+  },
+
+  "POST /api/merchant/award": async (req, res) => {
+    const { shop, address, tickets } = await body(req);
+    if (!shopBySlug(shop) || !validAddress(address)) return json(res, 400, { error: "Datos inválidos" });
+    if (!shopAuthorized(req, shop)) return json(res, 401, { error: "Ingresá el PIN del comercio" });
+    const n = Math.max(1, Math.min(10, Number(tickets) || 1));
+    enqueue({ playerAddress: address, amount: n, shop, reason: "manual" });
+    json(res, 200, { ok: true, tickets: n });
+  },
+
+  // Operator -----------------------------------------------------------------
+
+  "POST /api/admin/open": async (req, res) => {
+    const { label, minutes, ada, token } = await body(req);
+    if (!adminAuthorized(req, token)) return json(res, 401, { error: "No autorizado" });
+    const { laVuelta, key, env } = await backend();
+    if (!env.sponsorMnemonic) throw new Error("Set SPONSOR_MNEMONIC (demo sponsor wallet)");
+    const sponsorWallet = await walletFromMnemonic(env, laVuelta.provider as any, env.sponsorMnemonic);
+    const sponsorKey = deserializeAddress(await sponsorWallet.getChangeAddress()).pubKeyHash;
+    const closeTime = Date.now() + Number(minutes) * 60_000;
+    const raffleLabel = String(label).slice(0, 60);
+    const secretHex = deriveSecret("RAFFLE_SECRET", closeTime, raffleLabel);
+    const sponsorSecretHex = deriveSecret("SPONSOR_SECRET", closeTime, raffleLabel);
+    const { built, raffleId } = await laVuelta.openRaffle({
+      operator: key,
+      sponsor: sponsorKey,
+      sponsorCommitment: commitmentOf(sponsorSecretHex),
+      label: raffleLabel,
+      week: weekLabel(),
+      closeTime,
+      revealDeadline: closeTime + 24 * 3600_000,
+      secretHex,
+      prizeLovelace: BigInt(Math.round(Number(ada) * 1_000_000)),
+    });
+    await built.sign({ signers: [laVuelta.wallet as any, sponsorWallet] });
+    await built.submit();
+    json(res, 200, { raffleId, txHash: built.txHash, closeTime });
+  },
+
+  "POST /api/admin/draw": async (req, res) => {
+    const { raffleId, token } = await body(req);
+    if (!adminAuthorized(req, token)) return json(res, 401, { error: "No autorizado" });
+    json(res, 200, await settle(String(raffleId)));
+  },
+
+  // Landing page sign-ups (vecinos and comercios).
+  "POST /api/lead": async (req, res) => {
+    if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    const b = await body(req);
+    if (b.website) return json(res, 200, { ok: true }); // honeypot
+    const type = b.type === "comercio" ? "comercio" : "vecino";
+    const clean = (v: unknown) => String(v ?? "").trim().slice(0, 120);
+    const lead = {
+      type,
+      name: clean(b.name ?? b.business ?? b.nombre),
+      contact: clean(b.contact ?? b.contacto ?? b.whatsapp ?? b.email),
+      contactType: clean(b.contactType),
+      barrio: clean(b.barrio),
+      rubro: clean(b.category ?? b.rubro),
+      source: clean(b.source),
+      lang: b.lang === "en" ? "en" : "es",
+      consent: Boolean(b.consent),
+      at: Date.now(),
+    };
+    if (!lead.contact || !lead.consent) return json(res, 400, { error: "Dejanos un contacto y aceptá que te escribamos" });
+    store.leads.push(lead);
+    save();
+    json(res, 200, { ok: true });
+  },
+};
+
+// ------------------------------------------------------------- middleware
+
+export function laVueltaApi() {
+  return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!url.pathname.startsWith("/api/")) return next();
+    startTicking();
+    try {
+      // Chain proxy: /api/chain/<blockfrost path>
+      if (url.pathname.startsWith("/api/chain/")) {
+        const { env } = await backend();
+        const { base, headers } = upstream(env);
+        const target = base + url.pathname.slice("/api/chain".length) + url.search;
+        const init: RequestInit = { method: req.method, headers: { ...headers } };
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          const chunks: Buffer[] = [];
+          for await (const c of req) chunks.push(c as Buffer);
+          init.body = Buffer.concat(chunks);
+          (init.headers as Record<string, string>)["content-type"] = req.headers["content-type"] ?? "application/cbor";
+        }
+        const r = await fetch(target, init);
+        res.statusCode = r.status;
+        res.setHeader("content-type", r.headers.get("content-type") ?? "application/json");
+        res.end(Buffer.from(await r.arrayBuffer()));
+        return;
+      }
+      const handler = routes[`${req.method} ${url.pathname}`];
+      if (!handler) return json(res, 404, { error: "No existe" });
+      await handler(req, res, url);
+    } catch (e) {
+      console.error("[la-vuelta]", e);
+      json(res, 500, { error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+}

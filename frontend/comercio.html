@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel del comercio · La Vuelta</title>
+<meta name="description" content="Panel de La Vuelta para comercios del barrio: visitas, tickets, avisos, sorteos y tu QR.">
+<meta name="theme-color" content="#F6F5F2">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/src/merchant/merchant.css">
+<script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+</head>
+<body>
+
+<!-- The mark: a glossy Sol orb with a ring around it (the vuelta) and a dot on the ring (you). From design/brand/variation-d. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <radialGradient id="lvd-orb" cx=".34" cy=".3" r=".78">
+      <stop offset="0" stop-color="#FFF7DA"/><stop offset=".22" stop-color="#FFE07A"/><stop offset=".52" stop-color="#FFC629"/><stop offset=".82" stop-color="#F2A900"/><stop offset="1" stop-color="#D98C00"/>
+    </radialGradient>
+    <clipPath id="lvd-front" clipPathUnits="userSpaceOnUse"><rect x="-10" y="32" width="84" height="40"/></clipPath>
+  </defs>
+  <symbol id="lvd-mark" viewBox="0 0 64 64">
+    <g transform="rotate(-20 32 32)"><ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-ring,#1F2340)" stroke-width="2.4"/></g>
+    <circle cx="32" cy="32" r="19.5" style="fill:var(--m-orb,url(#lvd-orb))"/>
+    <ellipse cx="25.5" cy="23" rx="8.5" ry="4.6" transform="rotate(-32 25.5 23)" fill="#FFFFFF" style="opacity:var(--m-gloss,.6)"/>
+    <g transform="rotate(-20 32 32)" clip-path="url(#lvd-front)">
+      <ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-gap,#FFFFFF)" stroke-width="5.6"/>
+      <ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-ring,#1F2340)" stroke-width="2.4"/>
+      <circle cx="49" cy="39.3" r="3.6" style="fill:var(--m-dot,#1F2340);stroke:var(--m-gap,#FFFFFF)" stroke-width="1.6"/>
+    </g>
+  </symbol>
+</svg>
+
+<!-- ============ PIN login ============ -->
+<div class="login" id="login" hidden role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+  <div class="login-card">
+    <div class="lockup login-logo"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></div>
+    <div class="login-shop"><span class="ava" data-shop-initials>LC</span><span><b data-shop-name>Tu comercio</b><small data-shop-place></small></span></div>
+    <h1 id="loginTitle">Ingresá el PIN de tu comercio</h1>
+    <p class="login-sub" id="loginSub">Son 4 números. Te lo pedimos una sola vez en esta compu o celu.</p>
+    <form id="pinForm" autocomplete="off">
+      <label class="pin-boxes" for="pinInput">
+        <span></span><span></span><span></span><span></span>
+        <input id="pinInput" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" aria-label="PIN de 4 números">
+      </label>
+      <p class="pin-msg" id="pinMsg" role="alert"></p>
+      <div class="keypad" id="keypad" aria-label="Teclado numérico">
+        <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
+        <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
+        <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button>
+        <span></span><button type="button" data-k="0">0</button><button type="button" data-k="del" aria-label="Borrar"><i data-lucide="delete"></i></button>
+      </div>
+      <button class="btn btn-primary btn-lg btn-block" id="pinGo" type="submit" disabled>Entrar</button>
+    </form>
+    <a class="btn btn-ghost login-forgot" href="#ayuda" data-help>Olvidé mi PIN: pedíselo a La Vuelta</a>
+    <a class="login-demo" id="loginDemo" href="?demo=1">Ver el panel con datos de ejemplo</a>
+  </div>
+</div>
+
+<div class="app">
+  <!-- ============ Sidebar ============ -->
+  <aside class="side" id="side" aria-label="Menú">
+    <div class="side-top">
+      <a class="lockup" href="#inicio" aria-label="La Vuelta, inicio"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
+      <button class="icon-btn hide-desk" id="closeSide" aria-label="Cerrar menú"><i data-lucide="x"></i></button>
+    </div>
+
+    <div class="shop-wrap">
+      <button class="shop-switch" id="shopSwitch" aria-haspopup="listbox" aria-expanded="false" aria-label="Cambiar de comercio">
+        <span class="ava" data-shop-initials>LC</span>
+        <span class="shop-txt"><b data-shop-name>La Caña Vermutería</b><span data-shop-place>Villa del Parque</span></span>
+        <i data-lucide="chevrons-up-down"></i>
+      </button>
+      <div class="shop-menu" id="shopMenu" role="listbox" hidden></div>
+    </div>
+
+    <nav class="nav" aria-label="Secciones">
+      <div class="nav-group">Todos los días</div>
+      <a href="#inicio" data-nav="inicio"><i data-lucide="house"></i>Inicio</a>
+      <a href="#dar" data-nav="dar"><i data-lucide="ticket"></i>Dar tickets</a>
+      <a href="#aviso" data-nav="aviso"><i data-lucide="megaphone"></i>Mandar un aviso</a>
+      <div class="nav-group">Para crecer</div>
+      <a href="#campanas" data-nav="campanas"><i data-lucide="party-popper"></i>Campañas<span class="badge" data-camp-badge>3</span></a>
+      <a href="#sorteos" data-nav="sorteos"><i data-lucide="gift"></i>Sorteos</a>
+      <a href="#qr" data-nav="qr"><i data-lucide="qr-code"></i>Mis QR</a>
+      <a href="#clientes" data-nav="clientes"><i data-lucide="users"></i>Clientes<span class="badge" data-cli-badge hidden></span></a>
+    </nav>
+
+    <div class="side-bottom">
+      <nav class="nav" aria-label="Más">
+        <a href="#ajustes" data-nav="ajustes"><i data-lucide="settings"></i>Ajustes</a>
+        <a href="#ayuda" data-help><i data-lucide="life-buoy"></i>Ayuda por WhatsApp</a>
+        <a href="#salir" id="logout"><i data-lucide="log-out"></i>Cerrar sesión</a>
+      </nav>
+      <div class="promo">
+        <div class="promo-k">Próximo sorteo</div>
+        <h4 data-draw-when>Jueves a las 21:00</h4>
+        <p data-draw-line>Faltan pocos días.</p>
+        <div class="count" aria-label="Cuenta regresiva">
+          <div><b data-cd="d">0</b><span>días</span></div>
+          <div><b data-cd="h">00</b><span>horas</span></div>
+          <div><b data-cd="m">00</b><span>min</span></div>
+        </div>
+        <a class="btn btn-primary btn-sm btn-block" href="#sorteos"><i data-lucide="gift"></i>Ver sorteos</a>
+      </div>
+    </div>
+  </aside>
+  <div class="scrim" id="sideScrim"></div>
+
+  <!-- ============ Main ============ -->
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn boxed menu-btn" id="openSide" aria-label="Abrir menú"><i data-lucide="menu"></i></button>
+      <a class="lockup top-logo" href="#inicio" aria-label="La Vuelta"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
+      <form class="search" id="topSearch" role="search">
+        <i data-lucide="search"></i>
+        <input type="search" id="topSearchInput" placeholder="Buscá un cliente por nombre o tarjeta" aria-label="Buscar un cliente">
+        <kbd class="hide-sm">⌘K</kbd>
+      </form>
+      <div class="top-right">
+        <label class="demo-toggle" title="Muestra todo con números inventados, para presentaciones">
+          <input type="checkbox" id="demoToggle">
+          <span class="sw" aria-hidden="true"></span>
+          <span class="demo-label">Ver con datos de ejemplo</span>
+        </label>
+        <button class="icon-btn boxed hide-sm" aria-label="Ayuda" data-help><i data-lucide="circle-help"></i></button>
+        <button class="icon-btn boxed hide-sm" aria-label="Novedades" id="bellBtn"><i data-lucide="bell"></i></button>
+        <div class="user"><span class="face" data-shop-initials>LC</span></div>
+      </div>
+    </header>
+
+    <div class="demo-banner" id="demoBanner" hidden>
+      <i data-lucide="flask-conical"></i>
+      <span>Estás viendo <b>datos de ejemplo</b>. Nada de esto es real.</span>
+      <button class="btn btn-ghost btn-xs" id="demoOff">Volver a mis datos</button>
+    </div>
+
+    <main class="content" id="content">
+
+      <!-- ================= INICIO ================= -->
+      <section class="screen" id="s-inicio" aria-labelledby="h-inicio">
+        <div class="page-head">
+          <div>
+            <h1 id="h-inicio" data-greet>¡Hola!</h1>
+            <p data-greet-sub>Cargando tus números...</p>
+          </div>
+          <div class="head-actions">
+            <span class="chip static"><i data-lucide="calendar"></i><span data-range>Esta semana</span></span>
+            <span class="chip static">Últimos 7 días</span>
+            <button class="chip" data-open="widgetDrawer"><i data-lucide="layout-grid"></i>Agregar widget</button>
+            <a class="btn btn-primary" href="#dar"><i data-lucide="ticket-plus"></i>Dar tickets</a>
+          </div>
+        </div>
+
+        <div class="grid kpis" id="kpis"></div>
+
+        <div class="grid row-2-1">
+          <article class="card">
+            <div class="card-head">
+              <div><h3>Visitas</h3><div class="sub" id="visitsSub">Cada escaneo o compra es una visita.</div></div>
+              <span class="tag-ej" data-ej-area hidden>Ejemplo</span>
+            </div>
+            <div class="visits">
+              <div class="visits-num">
+                <div class="lbl" id="visitsLbl">En 30 días</div>
+                <div class="num big" id="visits30">0</div>
+                <span id="visitsDelta"></span>
+                <p class="muted small" id="visitsPrev"></p>
+                <div class="legend" id="areaLegend"></div>
+              </div>
+              <div class="chart-wrap" id="areaWrap"><svg id="area" viewBox="0 0 640 250" role="img" aria-label="Visitas por día"></svg><div class="tip" id="areaTip"></div></div>
+            </div>
+            <div class="subcard">
+              <div class="subcard-head"><h4>¿Quiénes vinieron esta semana?</h4><span class="muted small"><b class="num" id="peopleWeek">0</b> personas distintas</span></div>
+              <div class="segs" id="segs"></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div><h3>Tu día más movido</h3><div class="sub" id="barsSub">Visitas por día de la semana</div></div>
+            </div>
+            <div class="chart-wrap"><svg id="bars" viewBox="0 0 340 290" role="img" aria-label="Visitas por día de la semana"></svg></div>
+            <div class="note info" id="barsNote"></div>
+          </article>
+        </div>
+
+        <article class="card activity-card">
+          <div class="card-head">
+            <div><h3>Actividad reciente</h3><div class="sub">Cada entrega de tickets queda registrada y cualquiera la puede comprobar.</div></div>
+            <span class="tag-ej" data-ej-activity hidden>Ejemplo</span>
+          </div>
+          <div class="tbl-scroll"><table class="table" id="activityTable">
+            <thead><tr><th>Cuándo</th><th>Cliente</th><th>Qué pasó</th><th class="r">Tickets</th><th>Comprobante</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </article>
+
+        <div class="grid row-2-1">
+          <article class="card">
+            <div class="card-head">
+              <div><h3>Tus mejores clientes</h3><div class="sub" id="topSub">Los que más vinieron en los últimos 30 días</div></div>
+              <a class="btn btn-ghost" href="#clientes">Ver todos<i data-lucide="arrow-right"></i></a>
+            </div>
+            <div class="tbl-scroll"><table class="table" id="topTable">
+              <thead><tr><th>#</th><th>Cliente</th><th class="r">Visitas</th><th class="r">Tickets</th><th>Última visita</th><th>Nivel</th></tr></thead>
+              <tbody></tbody>
+            </table></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div><h3>Clientes que vuelven</h3><div class="sub" id="gaugeSub">De las personas que vinieron esta semana</div></div>
+            </div>
+            <div class="gauge"><svg id="gauge" viewBox="0 -18 280 218" role="img" aria-label="Clientes que vuelven"></svg>
+              <div class="gauge-mid"><div class="num" id="gaugeNum">0%</div><span>Meta: 50%</span></div></div>
+            <div class="gauge-foot">
+              <p id="gaugeLine">Todavía no hay visitas esta semana.</p>
+              <a class="btn btn-secondary btn-sm" href="#clientes">Ver detalle</a>
+            </div>
+          </article>
+        </div>
+
+        <div class="grid row-2-1">
+          <article class="card">
+            <div class="card-head">
+              <div><h3>Lo que te trajo la ruta</h3><div class="sub">Vecinos que pasaron por otro comercio de la Ruta del vermut y después vinieron a vos</div></div>
+              <span class="tag-ej" data-ej>Ejemplo</span>
+            </div>
+            <div class="route-list" id="routeList"></div>
+            <div class="note" style="margin-top:16px"><i data-lucide="heart-handshake"></i><span>Y vos les mandaste <b>41 vecinos</b> a ellos. Así funciona la vuelta: todos ganan clientes.</span></div>
+          </article>
+
+          <article class="card assistant">
+            <div class="card-head assistant-head"><span class="lbl">Asistente</span><span class="tag-ej" data-ej>Ejemplo</span></div>
+            <div class="orb" aria-hidden="true"></div>
+            <h3>Preguntale a La Vuelta</h3>
+            <p class="hint">Mira tus números y te dice qué probar.</p>
+            <div class="sugs" id="sugs">
+              <button class="sug" data-q="0"><i data-lucide="sparkles"></i>¿Qué día conviene hacer happy hour?</button>
+              <button class="sug" data-q="1"><i data-lucide="sparkles"></i>¿Quiénes no vienen hace un mes?</button>
+              <button class="sug" data-q="2"><i data-lucide="sparkles"></i>¿Cómo me fue esta semana?</button>
+            </div>
+            <div id="answer"></div>
+            <form class="askbar" id="askForm">
+              <button type="button" class="icon-btn" aria-label="Adjuntar"><i data-lucide="paperclip"></i></button>
+              <input id="askInput" placeholder="Escribí tu pregunta..." aria-label="Tu pregunta">
+              <button type="button" class="icon-btn" aria-label="Hablar"><i data-lucide="mic"></i></button>
+              <button class="send" aria-label="Enviar pregunta"><i data-lucide="arrow-up"></i></button>
+            </form>
+          </article>
+        </div>
+      </section>
+
+      <!-- ================= DAR TICKETS ================= -->
+      <section class="screen" id="s-dar" aria-labelledby="h-dar">
+        <div class="page-head">
+          <div>
+            <h1 id="h-dar">Dar tickets</h1>
+            <p>Elegí la compra, mostrale el QR al cliente y listo.</p>
+          </div>
+        </div>
+
+        <div class="today-strip">
+          <div class="card"><span class="tile t-sol"><i data-lucide="scan-line"></i></span><div><div class="num" id="todayScans">0</div><span>escaneos hoy</span></div></div>
+          <div class="card"><span class="tile t-cel"><i data-lucide="shopping-bag"></i></span><div><div class="num" id="todayBuys">0</div><span>compras confirmadas</span></div></div>
+          <div class="card"><span class="tile t-ok"><i data-lucide="ticket"></i></span><div><div class="num" id="todayTickets">0</div><span>tickets dados hoy</span></div></div>
+        </div>
+
+        <div class="cashier">
+          <article class="card">
+            <div class="card-head"><div><h3>¿Cuánto compró?</h3><div class="sub">Tocá uno. Es lo más rápido.</div></div></div>
+            <div class="tiers" role="radiogroup" aria-label="Tamaño de la compra" id="tiers"></div>
+            <div class="or">o escribí el monto</div>
+            <label class="amount"><span>$</span><input id="amount" inputmode="numeric" placeholder="0" aria-label="Monto de la compra en pesos"></label>
+            <p class="amount-out muted" id="amountOut"></p>
+            <button class="btn btn-primary btn-lg btn-block" id="showQR"><i data-lucide="qr-code"></i>Mostrar QR</button>
+            <p class="small muted center" style="margin-top:12px">El ticket gratis del día lo suman solos con el QR de la vidriera. Esto es solo para compras.</p>
+          </article>
+
+          <article class="card qr-panel" id="qrPanel" aria-live="polite"></article>
+        </div>
+
+        <article class="card" style="margin-top:20px">
+          <div class="card-head"><div><h3>¿No puede escanear?</h3><div class="sub">Buscalo por los 4 caracteres de su tarjeta y sumale los tickets a mano.</div></div></div>
+          <label class="search wide"><i data-lucide="search"></i><input id="findCustomer" type="search" placeholder="Ej: 4F2A o pegá su código completo" aria-label="Buscar cliente"></label>
+          <div class="results" id="results"></div>
+        </article>
+      </section>
+
+      <!-- ================= AVISO ================= -->
+      <section class="screen" id="s-aviso" aria-labelledby="h-aviso">
+        <div class="page-head">
+          <div>
+            <h1 id="h-aviso">Mandar un aviso</h1>
+            <p>Se envía a la tarjeta de tus clientes, la que tienen guardada en el celu.</p>
+          </div>
+        </div>
+        <div class="composer">
+          <article class="card">
+            <div class="sendto"><i data-lucide="store"></i>Desde: <span data-shop-name>La Caña Vermutería</span></div>
+            <div class="stack">
+              <div class="field">
+                <span class="lbl">¿A quién?</span>
+                <div class="chips" id="aud" role="radiogroup"></div>
+              </div>
+              <div class="field">
+                <span class="lbl">Ideas rápidas</span>
+                <div class="chips" id="tpls">
+                  <button class="chip" data-t="Happy hour hoy de 18 a 20. Vermut de la casa 2x1 y tickets dobles. ¡Te esperamos!">Happy hour hoy 18 a 20</button>
+                  <button class="chip" data-t="Hoy tickets dobles. Pasá, escaneá y sumá para el sorteo del jueves.">Hoy tickets dobles</button>
+                  <button class="chip" data-t="Hace rato que no te vemos. Esta semana tu primera compra suma +5 tickets.">Te extrañamos</button>
+                  <button class="chip" data-t="Llueve, pero adentro está lindo. Hoy cada compra suma +2 tickets extra.">Día de lluvia</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="msg">Tu mensaje</label>
+                <textarea class="textarea" id="msg" maxlength="140">Happy hour hoy de 18 a 20. Vermut de la casa 2x1 y tickets dobles. ¡Te esperamos!</textarea>
+                <div class="counter" id="counter">0/140</div>
+              </div>
+              <div class="field">
+                <span class="lbl">¿Cuándo?</span>
+                <div class="chips" id="when">
+                  <button class="chip on" data-w="Ahora"><i data-lucide="zap"></i>Ahora</button>
+                  <button class="chip" data-w="Programar" disabled title="Pronto vas a poder programarlo"><i data-lucide="clock"></i>Programar (pronto)</button>
+                </div>
+              </div>
+              <div class="note info"><i data-lucide="info"></i><span>Mandá uno o dos por semana, no más. Si mandás muchos, la gente los silencia.</span></div>
+              <button class="btn btn-primary btn-lg" id="sendBtn"><i data-lucide="send"></i><span id="sendLabel">Mandar aviso</span></button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><div><h3>Así lo ven</h3><div class="sub">En la pantalla bloqueada del celu</div></div><span class="pill grey"><i data-lucide="smartphone"></i>Celular</span></div>
+            <div class="phone">
+              <div class="screen-ph">
+                <div class="notch"></div>
+                <div class="clock" id="phClock">17:42</div>
+                <div class="date" id="phDate">viernes, 11 de diciembre</div>
+                <div class="notif">
+                  <span class="ap"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg></span>
+                  <div><div class="top"><span>LA VUELTA</span><span>ahora</span></div><b data-shop-name>La Caña Vermutería</b><p id="prev"></p></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <article class="card" style="margin-top:20px">
+          <div class="card-head"><div><h3>Avisos que mandaste</h3><div class="sub">"Vinieron" cuenta a los que pasaron por tu local hasta 24 horas después</div></div><span class="tag-ej" data-ej-push hidden>Ejemplo</span></div>
+          <div class="tbl-scroll"><table class="table" id="pushTable">
+            <thead><tr><th>Cuándo</th><th>Mensaje</th><th>A quién</th><th class="r">Vinieron</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </article>
+      </section>
+
+      <!-- ================= CAMPAÑAS ================= -->
+      <section class="screen" id="s-campanas" aria-labelledby="h-camp">
+        <div class="page-head">
+          <div>
+            <h1 id="h-camp">Campañas <span class="tag-ej" data-ej>Ejemplo</span></h1>
+            <p>Reglas que suman tickets extra para traer más gente en días y horarios puntuales.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-primary" data-open="campDrawer"><i data-lucide="plus"></i>Nueva campaña</button>
+          </div>
+        </div>
+        <div class="note info ej-note" data-ej><i data-lucide="info"></i><span>Las campañas todavía no están andando. Esto es un ejemplo de cómo se van a ver.</span></div>
+        <div class="tabs" role="tablist">
+          <button class="tab on" data-ctab="live" role="tab">Activas (<span id="liveCount">3</span>)</button>
+          <button class="tab" data-ctab="past" role="tab">Terminadas (<span id="pastCount">2</span>)</button>
+        </div>
+        <div class="camp-grid" id="campGrid"></div>
+      </section>
+
+      <!-- ================= SORTEOS ================= -->
+      <section class="screen" id="s-sorteos" aria-labelledby="h-sort">
+        <div class="page-head">
+          <div>
+            <h1 id="h-sort">Sorteos</h1>
+            <p>Todos los sorteos son los jueves a las 21:00, en vivo. Cualquiera puede comprobar que fueron justos.</p>
+          </div>
+          <div class="head-actions"><button class="btn btn-primary" data-toast="Listo, te escribimos por WhatsApp para armar tu premio."><i data-lucide="gift"></i>Donar un premio</button></div>
+        </div>
+
+        <div class="draw-banner">
+          <div class="draw-txt">
+            <div class="promo-k">Próximo sorteo</div>
+            <h2 data-draw-long>Jueves, 21:00</h2>
+            <p>Las entradas cierran una hora antes. ¿Querés que el sorteo se haga desde tu local? Lo transmitimos en vivo por Instagram.</p>
+          </div>
+          <div class="countdown" aria-label="Cuenta regresiva">
+            <div><b data-cd="d">0</b><span>días</span></div>
+            <div><b data-cd="h">00</b><span>horas</span></div>
+            <div><b data-cd="m">00</b><span>min</span></div>
+          </div>
+        </div>
+
+        <h2 class="sec-title">Esta semana</h2>
+        <div class="raffles" id="raffles"></div>
+
+        <article class="card" style="margin-top:20px">
+          <div class="card-head"><div><h3>Ganadores anteriores</h3><div class="sub">Quién se llevó cada premio. Cada sorteo se puede comprobar.</div></div></div>
+          <div class="tbl-scroll"><table class="table" id="winners">
+            <thead><tr><th>Sorteo</th><th>Premio</th><th>Ganó</th><th class="r">Chances</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </article>
+      </section>
+
+      <!-- ================= MIS QR ================= -->
+      <section class="screen" id="s-qr" aria-labelledby="h-qr">
+        <div class="page-head">
+          <div>
+            <h1 id="h-qr">Mis QR</h1>
+            <p>Tu sticker para la vidriera. Imprimilo y pegalo: es lo que escanean tus clientes.</p>
+          </div>
+        </div>
+        <div class="qr-layout">
+          <article class="card">
+            <div class="card-head"><div><h3>Sticker de la vidriera</h3><div class="sub">10 x 14 cm. Se lee desde 2 metros.</div></div></div>
+            <div class="sticker-stage">
+              <div class="sticker" id="stickerCard">
+                <div class="lockup"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></div>
+                <h3>Escaneá y sumá tu ticket</h3>
+                <p class="sub">Uno gratis por día. Si comprás, sumás más. Sin descargar nada.</p>
+                <div class="qr"><svg id="stickerQR" role="img" aria-label="QR del comercio"></svg><div class="mid"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg></div></div>
+                <div class="shop"><span class="av" data-shop-initials>LC</span><span><b data-shop-name>La Caña</b><small data-shop-place>Villa del Parque</small></span><span class="delta">Jue 21 h</span></div>
+              </div>
+            </div>
+            <div class="sticker-actions">
+              <button class="btn btn-primary" id="dlSticker"><i data-lucide="download"></i>Descargar PNG</button>
+              <button class="btn btn-secondary" id="printSticker"><i data-lucide="printer"></i>Imprimir</button>
+              <button class="btn btn-ghost" id="copyLink"><i data-lucide="copy"></i>Copiar link</button>
+            </div>
+            <p class="small muted center" id="stickerUrl" style="margin-top:8px"></p>
+            <div class="note" style="margin-top:16px"><i data-lucide="lightbulb"></i><span>Pegalo a la altura de los ojos, del lado de afuera del vidrio, cerca de la puerta.</span></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div><h3>¿Por dónde se suman?</h3><div class="sub">Un QR distinto para cada lugar. Contamos cuántos se sumaron con cada uno.</div></div>
+              <span class="tag-ej" data-ej>Ejemplo</span>
+            </div>
+            <div class="tbl-scroll"><table class="table" id="qrTable">
+              <thead><tr><th>QR</th><th>Dónde está</th><th>Se sumaron</th><th class="r">Esta semana</th></tr></thead>
+              <tbody></tbody>
+            </table></div>
+            <div class="note info" style="margin-top:16px"><i data-lucide="users"></i><span id="followersNote">Te siguen 0 vecinos.</span></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ================= CLIENTES ================= -->
+      <section class="screen" id="s-clientes" aria-labelledby="h-cli">
+        <div class="page-head">
+          <div>
+            <h1 id="h-cli">Clientes</h1>
+            <p id="cliLead">Los vecinos que pasaron por tu local.</p>
+          </div>
+          <div class="head-actions"><a class="btn btn-primary" href="#aviso"><i data-lucide="megaphone"></i>Mandarles un aviso</a></div>
+        </div>
+        <article class="card">
+          <div class="filters" id="cliFilters"></div>
+          <div class="tbl-scroll"><table class="table" id="cliTable">
+            <thead><tr><th>Cliente</th><th>Nivel</th><th class="r">Visitas</th><th class="r">Tickets esta semana</th><th>Última visita</th><th>Cómo se sumó</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <p class="small muted" style="margin-top:14px" id="cliFoot">Solo ves el nombre que cada vecino eligió mostrar.</p>
+        </article>
+      </section>
+
+      <!-- ================= AJUSTES ================= -->
+      <section class="screen" id="s-ajustes" aria-labelledby="h-aj">
+        <div class="page-head">
+          <div>
+            <h1 id="h-aj">Ajustes</h1>
+            <p>Tu comercio, tus horarios y cuántos tickets das.</p>
+          </div>
+          <div class="head-actions"><button class="btn btn-primary" id="saveSettings"><i data-lucide="check"></i>Guardar cambios</button></div>
+        </div>
+        <div class="settings">
+          <div class="stack">
+            <article class="card">
+              <div class="card-head"><h3>Tu comercio</h3></div>
+              <div class="stack">
+                <div class="field"><label for="f-name">Nombre</label><input class="input" id="f-name" value=""></div>
+                <div class="field"><label for="f-type">Rubro</label><input class="input" id="f-type" value=""></div>
+                <div class="field"><label for="f-addr">Dirección</label><input class="input" id="f-addr" placeholder="Ej: Cuenca 3100" value=""><span class="help">Aparece en el mapa de La Vuelta para que te encuentren.</span></div>
+                <div class="field"><label for="f-ig">Instagram</label><input class="input" id="f-ig" placeholder="@tu.local" value=""></div>
+              </div>
+            </article>
+            <article class="card">
+              <div class="card-head"><h3>Horarios</h3><span class="muted small">Los avisos solo salen con el local abierto</span></div>
+              <div class="hours" id="hours"></div>
+            </article>
+          </div>
+          <div class="stack">
+            <article class="card">
+              <div class="card-head"><div><h3>Cuántos tickets das</h3><div class="sub">Igual para todos los clientes. Se usa en Dar tickets.</div></div></div>
+              <div class="setrow"><div><b>Por visita</b><span>Gratis, uno por día. Es la regla del juego: sin obligación de compra.</span></div><span class="pill ink">1 ticket</span></div>
+              <div class="setrow"><div><b>Compra chica</b><span>Hasta $15.000</span></div><div class="stepper" data-tier-step="0"><button aria-label="Menos">-</button><output>+2</output><button aria-label="Más">+</button></div></div>
+              <div class="setrow"><div><b>Compra mediana</b><span>$15.000 a $40.000</span></div><div class="stepper" data-tier-step="1"><button aria-label="Menos">-</button><output>+3</output><button aria-label="Más">+</button></div></div>
+              <div class="setrow"><div><b>Compra grande</b><span>Más de $40.000</span></div><div class="stepper" data-tier-step="2"><button aria-label="Menos">-</button><output>+5</output><button aria-label="Más">+</button></div></div>
+              <div class="note" style="margin-top:8px"><i data-lucide="shield-check"></i><span>Nadie puede sumar más de 10 tickets por compra. Así ningún vivo se queda con el premio.</span></div>
+            </article>
+            <article class="card">
+              <div class="card-head"><div><h3>Niveles de tus clientes</h3><div class="sub">Suben solos según cuántas veces vienen</div></div></div>
+              <div class="lvl-row"><span class="level vecino"><i data-lucide="house"></i>Vecino</span><span class="muted">Desde la primera visita</span><span class="pill grey" data-lvl-count="Vecino">0</span></div>
+              <div class="lvl-row"><span class="level habitue"><i data-lucide="star"></i>Habitué</span><span class="muted">10 visitas o más</span><span class="pill grey" data-lvl-count="Habitué">0</span></div>
+              <div class="lvl-row"><span class="level leyenda"><i data-lucide="crown"></i>Leyenda del barrio</span><span class="muted">25 visitas o más</span><span class="pill grey" data-lvl-count="Leyenda del barrio">0</span></div>
+              <div class="setrow"><div><b>Premio al subir a Leyenda</b><span>Algo de la casa, invita el local</span></div><label class="switch"><input type="checkbox" checked aria-label="Premio al subir de nivel"><span></span></label></div>
+              <div class="setrow"><div><b>Avisarme cuando alguien sube de nivel</b><span>Te llega por WhatsApp</span></div><label class="switch"><input type="checkbox" aria-label="Avisarme por WhatsApp"><span></span></label></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- ============ Drawers ============ -->
+<div class="scrim" id="drawerScrim"></div>
+
+<aside class="drawer" id="widgetDrawer" aria-label="Agregar widget" aria-hidden="true">
+  <div class="drawer-head"><div><h2>Agregar widget</h2><p>Sumá a tu inicio lo que más te sirve mirar.</p></div><button class="icon-btn boxed" data-close aria-label="Cerrar"><i data-lucide="x"></i></button></div>
+  <div class="drawer-body" id="widgetList"></div>
+</aside>
+
+<aside class="drawer" id="campDrawer" aria-label="Nueva campaña" aria-hidden="true">
+  <div class="drawer-head"><div><h2 id="campDrawerTitle">Nueva campaña</h2><p id="campDrawerSub">Elegí una idea y la ajustás a tu gusto.</p></div><button class="icon-btn boxed" data-close aria-label="Cerrar"><i data-lucide="x"></i></button></div>
+  <div class="drawer-body" id="campBody"></div>
+  <div class="drawer-foot" id="campFoot" hidden>
+    <button class="btn btn-secondary" id="campBack"><i data-lucide="arrow-left"></i>Volver</button>
+    <button class="btn btn-primary" id="campCreate"><i data-lucide="check"></i>Crear campaña</button>
+  </div>
+</aside>
+
+<div class="toast" id="toast" role="status"><i data-lucide="check"></i><span></span></div>
+
+<script type="module" src="/src/merchant/main.ts"></script>
+</body>
+</html>
