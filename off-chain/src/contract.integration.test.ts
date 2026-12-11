@@ -4,7 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import { deserializeAddress, MeshWallet, stringToHex, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
+import { commitmentOf, hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
 import { resolveNetwork } from "./node.js";
 
 // End-to-end test of a whole La Vuelta week on a local Yaci devnet:
@@ -77,6 +77,9 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     const backend = await freshWallet(provider, "10000");
     const alice = await freshWallet(provider, "100");
     const bob = await freshWallet(provider, "100");
+    // A separate sponsor, who co-signs the raffle opening with its own
+    // commitment and reveals its secret only after close.
+    const sponsor = await freshWallet(provider, "10");
 
     const network = await resolveNetwork(
       {
@@ -127,10 +130,12 @@ async function freshWallet(provider: YaciProvider, ada: string) {
 
     // Open a raffle with a 50 ada prize, closing in about a minute.
     const secretHex = stringToHex("integration secret " + Date.now());
+    const sponsorSecretHex = stringToHex("sponsor secret " + Date.now());
     const closeTime = Date.now() + 75_000;
     const opened = await operator.openRaffle({
       operator: backend.key,
-      sponsor: backend.key,
+      sponsor: sponsor.key,
+      sponsorCommitment: commitmentOf(sponsorSecretHex),
       label: "Noche de vermut para 6",
       week,
       closeTime,
@@ -138,7 +143,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       secretHex,
       prizeLovelace: 50_000_000n,
     });
-    await opened.built.sign();
+    await opened.built.sign({ signers: [backend.wallet, sponsor.wallet] });
     await opened.built.submit();
     await confirmed(provider, opened.built.txHash);
 
@@ -174,6 +179,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     const drawn = await operator.draw({
       raffle,
       secretHex,
+      sponsorSecretHex,
       winnerAddress: (key) => addressOf[key]!,
     });
     await drawn.built.sign();

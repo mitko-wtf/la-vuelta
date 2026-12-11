@@ -43,6 +43,8 @@ pub const week = "2026-W50"
 
 pub const secret = "la vuelta secret for week 50"
 
+pub const sponsor_secret = "sponsor secret for week 50"
+
 pub const close_time = 5000
 
 pub const reveal_deadline = 8000
@@ -100,6 +102,7 @@ pub fn raffle_datum(entries: Pairs<ByteArray, Int>, total: Int) -> RaffleDatum {
     close_time,
     reveal_deadline,
     commitment: blake2b_256(secret),
+    sponsor_commitment: blake2b_256(sponsor_secret),
     prize: prize(),
     entries,
     total,

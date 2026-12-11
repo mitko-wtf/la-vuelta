@@ -35,7 +35,11 @@ pub type RaffleDatum {
   week: AssetName,
   close_time: Int,
   reveal_deadline: Int,
+  /// Operator's commitment: `blake2b_256(secret)`.
   commitment: ByteArray,
+  /// Sponsor's commitment: `blake2b_256(sponsor_secret)`. The sponsor signs
+  /// the raffle opening, so the operator cannot choose this one.
+  sponsor_commitment: ByteArray,
   prize: VestingDatum,
   entries: Pairs<VerificationKeyHash, Int>,
   total: Int,
@@ -59,6 +63,7 @@ pub type RaffleMint {
 
 /// Redeemer for the raffle withdraw-0 handler.
 pub type RaffleWithdraw {
-  Draw { secret: ByteArray }
+  /// Both secrets are revealed; neither party alone fixes the result.
+  Draw { secret: ByteArray, sponsor_secret: ByteArray }
   Void
 }

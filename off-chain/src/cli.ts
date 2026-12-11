@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 
 import { deserializeAddress, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 
-import { Deployment, deriveScripts, hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
-import { createLaVueltaFromEnv, loadEnv, LaVueltaEnv } from "./node.js";
+import { commitmentOf, Deployment, deriveScripts, hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
+import { createLaVueltaFromEnv, loadEnv, LaVueltaEnv, walletFromMnemonic } from "./node.js";
 
 // Operator command line for La Vuelta. The backend wallet (MNEMONIC) is the
 // settings admin, the ticket issuer, the raffle operator and, for the demo,
@@ -106,11 +106,17 @@ async function open(label: string, closeInMinutes: string, prizeAda: string): Pr
   const env = requireEnv();
   const laVuelta = await client(env);
   const key = deserializeAddress(await (laVuelta.wallet as any).getChangeAddress()).pubKeyHash;
+  if (!env.sponsorMnemonic) throw new Error("Set SPONSOR_MNEMONIC in .env.local (the demo sponsor wallet)");
+  const sponsorWallet = await walletFromMnemonic(env, laVuelta.provider as any, env.sponsorMnemonic);
+  const sponsorKey = deserializeAddress(await sponsorWallet.getChangeAddress()).pubKeyHash;
   const secretHex = randomBytes(32).toString("hex");
+  // In production the sponsor generates and keeps this; here the demo sponsor does.
+  const sponsorSecretHex = randomBytes(32).toString("hex");
   const closeTime = Date.now() + Number(closeInMinutes) * 60_000;
   const { built, raffleId } = await laVuelta.openRaffle({
     operator: key,
-    sponsor: key,
+    sponsor: sponsorKey,
+    sponsorCommitment: commitmentOf(sponsorSecretHex),
     label,
     week: weekLabel(),
     closeTime,
@@ -120,7 +126,10 @@ async function open(label: string, closeInMinutes: string, prizeAda: string): Pr
   });
   mkdirSync(".secrets", { recursive: true });
   writeFileSync(`.secrets/${raffleId}`, secretHex);
-  await send("open", built);
+  writeFileSync(`.secrets/${raffleId}.sponsor`, sponsorSecretHex);
+  await built.sign({ signers: [laVuelta.wallet as any, sponsorWallet] });
+  await built.submit();
+  console.log(`open: ${built.txHash}`);
   console.log(`raffle ${raffleId} closes ${new Date(closeTime).toISOString()} (secret saved in .secrets/)`);
 }
 
@@ -138,9 +147,11 @@ async function draw(raffleId: string): Promise<void> {
   const laVuelta = await client(env);
   const raffle = await laVuelta.raffle(raffleId);
   const secretHex = readFileSync(`.secrets/${raffleId}`, "utf-8").trim();
+  const sponsorSecretHex = readFileSync(`.secrets/${raffleId}.sponsor`, "utf-8").trim();
   const { built, winner } = await laVuelta.draw({
     raffle,
     secretHex,
+    sponsorSecretHex,
     // Pay the winner's key at an enterprise address (the validator checks the
     // payment key only).
     winnerAddress: (keyHash) => serializeAddressObj(pubKeyAddress(keyHash), env.networkId),

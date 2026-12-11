@@ -6,6 +6,7 @@ import {
   deserializeDatum,
   guard,
   IFetcher,
+  metadata,
   ISubmitter,
   mConStr0,
   mConStr1,
@@ -128,6 +129,8 @@ export type RaffleState = {
   closeTime: number;
   revealDeadline: number;
   commitment: string;
+  /** The sponsor's own commitment; the sponsor signs the opening. */
+  sponsorCommitment: string;
   prize: VestingDatum;
   entries: Entry[];
   total: number;
@@ -136,6 +139,27 @@ export type RaffleState = {
 export type Raffle = RaffleState & { utxo: UTxO };
 
 export type LaVueltaProvider = IFetcher & ISubmitter;
+
+/**
+ * Transaction metadata label for ticket issuance. Each issue transaction
+ * records which shop gave which tickets and why, so shop stats can be read
+ * back from the chain (and checked by anyone).
+ */
+export const ISSUE_METADATA_LABEL = 1967;
+
+/** Why tickets were given. */
+export type IssueReason = "scan" | "purchase" | "checkin" | "question" | "invite" | "route" | "manual";
+
+/** One line of a ticket batch. */
+export type Issue = {
+  playerAddress: string;
+  amount: number;
+  /** Shop slug, e.g. "la-cana" (empty for non-shop rewards like check-ins). */
+  shop: string;
+  reason: IssueReason;
+  /** Extra lovelace sent alongside (e.g. to cover a new player's first fees). */
+  fundLovelace?: bigint;
+};
 
 // ------------------------------------------------------------- encoding
 
@@ -174,6 +198,7 @@ export function raffleDatumToData(r: RaffleState): Data {
     r.closeTime,
     r.revealDeadline,
     r.commitment,
+    r.sponsorCommitment,
     vestingDatumToData(r.prize),
     entriesToData(r.entries),
     r.total,
@@ -187,7 +212,7 @@ const settleRedeemer = () => mConStr1([]);
 const openRedeemer = (seed: { txHash: string; outputIndex: number }) =>
   mConStr0([mConStr0([seed.txHash, seed.outputIndex])]);
 const closeThreadRedeemer = () => mConStr1([]);
-const drawRedeemer = (secretHex: string) => mConStr0([secretHex]);
+const drawRedeemer = (secretHex: string, sponsorSecretHex: string) => mConStr0([secretHex, sponsorSecretHex]);
 const voidRedeemer = () => mConStr1([]);
 
 // Decoding the JSON form Mesh's deserializeDatum returns.
@@ -228,9 +253,10 @@ export function raffleStateFromCbor(datumCbor: string): RaffleState {
     closeTime: int(f[3]),
     revealDeadline: int(f[4]),
     commitment: bytes(f[5]),
-    prize: vestingFrom(f[6]),
-    entries: (f[7].map as J[]).map((kv) => ({ player: bytes(kv.k), tickets: int(kv.v) })),
-    total: int(f[8]),
+    sponsorCommitment: bytes(f[6]),
+    prize: vestingFrom(f[7]),
+    entries: (f[8].map as J[]).map((kv) => ({ player: bytes(kv.k), tickets: int(kv.v) })),
+    total: int(f[9]),
   };
 }
 
@@ -257,9 +283,9 @@ export function serialiseEntries(entries: Entry[]): string {
 }
 
 /** The winner, exactly as the raffle validator computes it (spec §4.3). */
-export function winnerOf(secretHex: string, entries: Entry[], total: number): string {
+export function winnerOf(secretHex: string, sponsorSecretHex: string, entries: Entry[], total: number): string {
   if (total <= 0) throw new Error("No entries");
-  const seed = BigInt("0x" + blake2b256(secretHex + serialiseEntries(entries)));
+  const seed = BigInt("0x" + blake2b256(secretHex + sponsorSecretHex + serialiseEntries(entries)));
   let r = Number(seed % BigInt(total));
   for (const e of entries) {
     if (r < e.tickets) return e.player;
@@ -476,12 +502,52 @@ export class LaVuelta {
     ]);
   }
 
+  /**
+   * Issue tickets of `week` to many players in one transaction (one output
+   * per line), recording shop and reason in metadata label 1967. Signed by
+   * the issuer.
+   */
+  async issueBatch(params: { issuer: string; week: string; issues: Issue[] }): Promise<BuiltTx> {
+    if (params.issues.length === 0) throw new Error("Nothing to issue");
+    const settings = await this.settingsUtxo();
+    const weekHex = stringToHex(params.week);
+    const total = params.issues.reduce((n, i) => n + i.amount, 0);
+    return this.build([
+      referenceInput({ utxo: settings }),
+      mint.plutus({
+        script: this.scripts.tickets,
+        redeemer: { data: issueRedeemer() },
+        assets: { [weekHex]: BigInt(total) },
+      }),
+      ...params.issues.map((i) =>
+        output({
+          address: i.playerAddress,
+          value: {
+            lovelace: 1_300_000n + (i.fundLovelace ?? 0n),
+            [this.ticketUnit(params.week)]: BigInt(i.amount),
+          },
+        }),
+      ),
+      metadata({
+        metadataLabel: ISSUE_METADATA_LABEL,
+        value: {
+          app: "la-vuelta",
+          week: params.week,
+          // Short keys keep the metadata small; addresses are in the outputs.
+          i: params.issues.map((i, n) => ({ o: n, s: i.shop, r: i.reason, t: i.amount })),
+        },
+      }),
+      guard.pubKey({ keyHash: params.issuer }),
+    ]);
+  }
+
   // ---------------------------------------------------------- raffles
 
   /**
-   * Open a raffle and lock its prize in one transaction. The wallet pays the
-   * prize as the sponsor (ContractsLibrary vesting `lockParts`, locker = the
-   * sponsor key) and signs as the operator.
+   * Open a raffle and lock its prize in one transaction. The wallet pays
+   * (ContractsLibrary vesting `lockParts`, locker = the sponsor key) and signs
+   * as the operator; the **sponsor must co-sign** (it brings its own
+   * commitment): `built.sign({ signers: [operatorWallet, sponsorWallet] })`.
    */
   async openRaffle(params: {
     operator: string;
@@ -491,6 +557,8 @@ export class LaVuelta {
     closeTime: number;
     revealDeadline: number;
     secretHex: string;
+    /** blake2b-256 of the sponsor's secret, from the sponsor. */
+    sponsorCommitment: string;
     prizeLovelace: bigint;
     now?: number;
   }): Promise<{ built: BuiltTx; raffleId: string; prize: VestingDatum }> {
@@ -518,6 +586,7 @@ export class LaVuelta {
       closeTime: params.closeTime,
       revealDeadline: params.revealDeadline,
       commitment: commitmentOf(params.secretHex),
+      sponsorCommitment: params.sponsorCommitment,
       prize,
       entries: [],
       total: 0,
@@ -537,6 +606,7 @@ export class LaVuelta {
         datum: { type: "inline", data: raffleDatumToData(state) },
       }),
       guard.pubKey({ keyHash: params.operator }),
+      guard.pubKey({ keyHash: params.sponsor }),
     ]);
     return { built, raffleId, prize };
   }
@@ -594,13 +664,15 @@ export class LaVuelta {
   async draw(params: {
     raffle: Raffle;
     secretHex: string;
+    /** The sponsor's revealed secret (it hands it over after close). */
+    sponsorSecretHex: string;
     winnerAddress: (keyHash: string) => string;
     now?: number;
   }): Promise<{ built: BuiltTx; winner: string }> {
-    const { raffle, secretHex } = params;
+    const { raffle, secretHex, sponsorSecretHex } = params;
     const now = params.now ?? Date.now();
     if (now <= raffle.closeTime + 2000) throw new Error("The raffle has not closed yet");
-    const winner = winnerOf(secretHex, raffle.entries, raffle.total);
+    const winner = winnerOf(secretHex, sponsorSecretHex, raffle.entries, raffle.total);
     const prizeUtxo = await this.prizeUtxo(raffle);
     const built = await this.build([
       spend.plutus({
@@ -614,7 +686,7 @@ export class LaVuelta {
         validFrom: slotStart(this.builder, now - 1000),
         authorizer: {
           scriptCbor: this.scripts.raffle.code,
-          redeemer: drawRedeemer(secretHex),
+          redeemer: drawRedeemer(secretHex, sponsorSecretHex),
         },
       }),
       mint.plutus({

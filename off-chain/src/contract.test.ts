@@ -32,7 +32,7 @@ describe("draw helpers", () => {
     ];
     let aliceWins = 0;
     for (let i = 0; i < 2000; i++) {
-      const w = winnerOf(i.toString(16).padStart(8, "0"), entries, 40);
+      const w = winnerOf(i.toString(16).padStart(8, "0"), "aa", entries, 40);
       expect([alice, bob]).toContain(w);
       if (w === alice) aliceWins++;
     }

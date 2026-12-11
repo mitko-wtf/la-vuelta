@@ -21,6 +21,7 @@ use cardano/certificate.{Certificate}
 use cardano/transaction.{
   InlineDatum, Input, Output, OutputReference, Transaction, find_input,
 }
+use contracts_library/authorization
 use contracts_library/vesting/types.{VestingDatum}
 use contracts_library/withdraw_zero.{accept_registration}
 use la_vuelta/draw
@@ -64,6 +65,14 @@ validator raffle(
           datum.entries == [],
           datum.total == 0,
           bytearray.length(datum.commitment) == 32,
+          bytearray.length(datum.sponsor_commitment) == 32,
+          datum.sponsor_commitment != datum.commitment,
+          // The sponsor (the prize's locker) signs, so its commitment is its own.
+          authorization.is_authorized(
+            datum.prize.locker,
+            tx.extra_signatories,
+            tx.withdrawals,
+          ),
           datum.close_time < datum.reveal_deadline,
           prize_payable_by(datum, own_policy),
         }
@@ -139,19 +148,23 @@ validator raffle(
       ]
     let prize_inputs = inputs_at(tx.inputs, Script(vesting_hash))
     when redeemer is {
-      Draw { secret } -> {
+      Draw { secret, sponsor_secret } -> {
         expect [prize_input] = prize_inputs
         expect InlineDatum(prize_raw) = prize_input.output.datum
         expect prize: VestingDatum = prize_raw
         and {
           is_entirely_after(tx.validity_range, d.close_time),
           blake2b_256(secret) == d.commitment,
+          blake2b_256(sponsor_secret) == d.sponsor_commitment,
           d.total > 0,
           // This raffle's own prize, not another raffle's.
           prize == d.prize,
           // The computed winner receives the whole prize.
           value_covers(
-            paid_to_key(tx.outputs, draw.winner(secret, d.entries, d.total)),
+            paid_to_key(
+              tx.outputs,
+              draw.winner(secret, sponsor_secret, d.entries, d.total),
+            ),
             prize_input.output.value,
           ),
         }
@@ -373,19 +386,23 @@ fn draw_tx(pay_to: ByteArray) -> Transaction {
 }
 
 fn run_draw(secret: ByteArray, tx: Transaction) -> Bool {
+  run_draw_with(secret, fx.sponsor_secret, tx)
+}
+
+fn run_draw_with(secret: ByteArray, sponsor_secret: ByteArray, tx: Transaction) -> Bool {
   raffle.withdraw(
     fx.settings_policy,
     fx.settings_token_name,
     fx.ticket_policy,
     fx.vesting_hash,
-    Draw { secret },
+    Draw { secret, sponsor_secret },
     Script(fx.raffle_hash),
     tx,
   )
 }
 
 fn the_winner() -> ByteArray {
-  draw.winner(fx.secret, entries(), 50)
+  draw.winner(fx.secret, fx.sponsor_secret, entries(), 50)
 }
 
 fn the_loser() -> ByteArray {
@@ -438,6 +455,14 @@ test draw_paying_only_part_of_the_prize() fail {
     fx.secret,
     Transaction { ..tx, outputs: [fx.pay_to(the_winner(), 60_000_000)] },
   )
+}
+
+test draw_with_the_wrong_sponsor_secret() fail {
+  run_draw_with(fx.secret, "not the sponsor's secret", draw_tx(the_winner()))
+}
+
+test draw_with_the_secrets_swapped() fail {
+  run_draw_with(fx.sponsor_secret, fx.secret, draw_tx(the_winner()))
 }
 
 test draw_with_the_wrong_secret() fail {
@@ -578,7 +603,7 @@ fn open_tx(d: RaffleDatum) -> Transaction {
     inputs: [seed()],
     outputs: [state],
     mint: assets.from_asset(fx.raffle_hash, opened_id(), 1),
-    extra_signatories: [fx.operator],
+    extra_signatories: [fx.operator, fx.sponsor],
   }
 }
 
@@ -603,7 +628,20 @@ test open_a_raffle() {
 }
 
 test open_without_operator() fail {
-  run_open(Transaction { ..open_tx(fresh()), extra_signatories: [fx.alice] })
+  run_open(Transaction { ..open_tx(fresh()), extra_signatories: [fx.sponsor] })
+}
+
+test open_without_sponsor_signature() fail {
+  run_open(Transaction { ..open_tx(fresh()), extra_signatories: [fx.operator] })
+}
+
+test open_with_the_sponsor_commitment_equal_to_the_operators() fail {
+  let d = fresh()
+  run_open(open_tx(RaffleDatum { ..d, sponsor_commitment: d.commitment }))
+}
+
+test open_with_a_bad_sponsor_commitment() fail {
+  run_open(open_tx(RaffleDatum { ..fresh(), sponsor_commitment: "short" }))
 }
 
 test open_with_a_made_up_id() fail {

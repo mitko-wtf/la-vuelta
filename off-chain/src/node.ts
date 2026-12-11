@@ -43,6 +43,8 @@ export type LaVueltaEnv = {
   networkId: 0 | 1;
   provider: ProviderConfig;
   mnemonic: string[];
+  /** Optional demo sponsor wallet (SPONSOR_MNEMONIC); a real sponsor signs with its own. */
+  sponsorMnemonic?: string[];
 };
 
 export type EnvResult =
@@ -100,6 +102,9 @@ export function loadEnv(
       networkId: NETWORK_IDS[network],
       provider,
       mnemonic: mnemonicRaw.trim().split(/\s+/),
+      sponsorMnemonic: (process.env.SPONSOR_MNEMONIC ?? "").trim()
+        ? process.env.SPONSOR_MNEMONIC!.trim().split(/\s+/)
+        : undefined,
     },
   };
 }

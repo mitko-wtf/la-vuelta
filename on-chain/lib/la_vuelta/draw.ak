@@ -5,11 +5,16 @@ use aiken/crypto.{VerificationKeyHash, blake2b_256}
 use aiken/fuzz
 use aiken/primitive/bytearray
 
-/// The random number the draw uses: a hash of the revealed secret and the
-/// frozen entry list. The secret is committed before any entry, and the entry
-/// list is fixed at close, so neither side can change it at draw time.
-pub fn draw_seed(secret: ByteArray, entries: Pairs<VerificationKeyHash, Int>) -> Int {
-  bytearray.concat(secret, cbor.serialise(entries))
+/// The random number the draw uses: a hash of both revealed secrets and the
+/// frozen entry list. Both secrets are committed before any entry, and the
+/// entry list is fixed at close, so nobody can change the result at draw
+/// time, and the operator alone can't predict it while entries are open.
+pub fn draw_seed(
+  secret: ByteArray,
+  sponsor_secret: ByteArray,
+  entries: Pairs<VerificationKeyHash, Int>,
+) -> Int {
+  bytearray.concat(secret, bytearray.concat(sponsor_secret, cbor.serialise(entries)))
     |> blake2b_256
     |> bytearray.to_int_big_endian
 }
@@ -32,10 +37,11 @@ pub fn pick(entries: Pairs<VerificationKeyHash, Int>, r: Int) -> VerificationKey
 /// The winner of a raffle with these entries and this revealed secret.
 pub fn winner(
   secret: ByteArray,
+  sponsor_secret: ByteArray,
   entries: Pairs<VerificationKeyHash, Int>,
   total: Int,
 ) -> VerificationKeyHash {
-  pick(entries, draw_seed(secret, entries) % total)
+  pick(entries, draw_seed(secret, sponsor_secret, entries) % total)
 }
 
 // ---------------------------------- tests -----------------------------------
@@ -68,12 +74,12 @@ test pick_out_of_range_fails() fail {
 
 test winner_is_deterministic() {
   let entries = [Pair(alice, 10), Pair(bob, 40), Pair(carol, 1)]
-  winner("secret", entries, 51) == winner("secret", entries, 51)
+  winner("secret", "sponsor", entries, 51) == winner("secret", "sponsor", entries, 51)
 }
 
 test winner_always_an_entrant(secret via fuzz_bytes()) {
   let entries = [Pair(alice, 10), Pair(bob, 40), Pair(carol, 1)]
-  let w = winner(secret, entries, 51)
+  let w = winner(secret, "sponsor", entries, 51)
   w == alice || w == bob || w == carol
 }
 
