@@ -1,8 +1,8 @@
 # Security review
 
-Status: done on 2026-12-11. Internal adversarial review of the La Vuelta contracts, done before the hackathon demo. It is not an external audit.
+Status: first round and second round done on 2026-12-11. Internal adversarial review of the La Vuelta contracts, done before the hackathon demo. It is not an external audit. The second round added the on-chain sponsor reveal (F6), entry boxes with batched entry (`entry_box` validator, raffle `EnterBatch`), sorted entries and reference scripts; findings F13 to F16 and the measured limits come from that round.
 
-Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-chain/lib/la_vuelta/{model,draw,utils}.ak`, how they compose with ContractsLibrary v0.2.0 (`settings_typed`, linear vesting, `authorization`, `withdraw_zero`), the transaction builders in `off-chain/src/contract.ts`, and the backend in `frontend/server/api.ts` (read only, issues described here, not changed).
+Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-chain/validators/entry_box.ak`, `on-chain/lib/la_vuelta/{model,draw,utils}.ak`, how they compose with ContractsLibrary v0.2.0 (`settings_typed`, linear vesting, `authorization`, `withdraw_zero`), the transaction builders in `off-chain/src/contract.ts`, and the backend in `frontend/server/api.ts` (read only, issues described here, not changed).
 
 ## Threat model
 
@@ -15,7 +15,8 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 | Operator | The key named `operator` in settings. Opens and voids raffles, holds the operator secret. | Opening raffles with sane times and labels. Revealing its secret. Not colluding with the sponsor. |
 | Sponsor | The prize's `locker` credential. Co-signs the opening, holds the sponsor secret. | Revealing its secret. Not colluding with the operator. |
 | Settings admin | The settings `apply` and `propose` credentials. Can change the config after the delay, or close the settings UTxO. | Not replacing the issuer or operator with a hostile key. |
-| Anyone else | Can watch the mempool, send arbitrary UTxOs to any script address, and build transactions from public data. | Nothing. |
+| Sweeper | Whoever builds an `EnterBatch` (normally the operator). Chooses which entry boxes to include and keeps their ada. | Nothing on-chain; it can only leave boxes out. |
+| Anyone else | Can watch the mempool, send arbitrary UTxOs to any script address (including fake entry boxes), and build transactions from public data. | Nothing. |
 
 ### Trust assumptions
 
@@ -27,9 +28,9 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 
 - **I1. Only the issuer creates tickets.** `tickets.mint` with `Issue` needs the `ticket_issuer` signature from the settings UTxO, found by the settings policy and token name, which are validator parameters. `Burn` needs every quantity negative, and mixed mint and burn fails both branches. Relies on the issuer key and the settings admin being honest. Tests: `tickets.anyone_else_issuing_tickets`, `tickets.burn_mixed_with_mint`, `tickets.issue_without_settings_reference`.
 - **I2. No entry after close, no draw before it.** Enter needs the whole validity range before `close_time`, Draw the whole range after it. A range open at the wrong end fails. Relies on the ledger checking the validity interval against the slot. Tests: `raffle.enter_range_straddling_close`, `raffle.draw_before_close`, `raffle.draw_with_an_open_ended_range`.
-- **I3. No player exceeds the cap in a raffle.** The new count for the signing key is checked against the current `max_tickets_per_player`. Per key, not per person (F12), and a lowered cap does not shrink existing entries (F11). Tests: `raffle.enter_over_the_cap`, `raffle.enter_up_to_the_cap`.
-- **I4. Entered tickets are destroyed.** Enter requires the ticket policy's mint to be exactly `[(week, -n)]`. One raffle input per transaction, and after F5 no other script input, so one burn is credited once. Tests: `raffle.enter_burning_fewer_tickets_than_claimed`, `raffle.enter_minting_other_tickets_in_the_same_tx`, `raffle.enter_two_raffles_with_one_burn`, `raffle.enter_two_deployments_with_one_burn`.
-- **I5. The result is fixed by the commitments and the entry list.** Both commitments are in the datum from Open, Enter can only change `entries` and `total`, and Draw recomputes the winner from both revealed secrets and the frozen list. Relies on at least one of operator and sponsor being honest and keeping its secret until close (F4, B1), and does not stop a party from aborting (F6). Tests: `raffle.enter_changing_the_commitment`, `raffle.draw_with_the_wrong_secret`, `raffle.draw_with_the_secrets_swapped`, `draw.winner_always_an_entrant`.
+- **I3. No player exceeds the cap in a raffle.** The new count for the signing key (Enter) or for every player touched by a batch (EnterBatch, several boxes of one player added up) is checked against the current `max_tickets_per_player`. Per key, not per person (F12), and a lowered cap does not shrink existing entries (F11). Tests: `raffle.enter_over_the_cap`, `raffle.enter_up_to_the_cap`, `raffle.batch_same_player_two_boxes_over_the_cap`, `utils.merge_entries_duplicates_over_the_cap`.
+- **I4. Entered tickets are destroyed.** Enter requires the ticket policy's mint to be exactly `[(week, -n)]`. One raffle input per transaction, and after F5 no other script input, so one burn is credited once. EnterBatch credits exactly the week tickets held by the boxes it counts and requires exactly that many burned. Tests: `raffle.enter_burning_fewer_tickets_than_claimed`, `raffle.enter_minting_other_tickets_in_the_same_tx`, `raffle.enter_two_raffles_with_one_burn`, `raffle.enter_two_deployments_with_one_burn`, `raffle.batch_burning_less_than_the_boxes_hold`.
+- **I5. The result is fixed by the commitments and the entry list.** Both commitments are in the datum from Open, Enter and EnterBatch can only change `entries` and `total` (and only before close), Reveal can only set `sponsor_reveal` (and only after close), and Draw recomputes the winner from the operator's secret, the revealed sponsor secret and the frozen list. Relies on at least one of operator and sponsor being honest and keeping its secret until close (F4, B1). The sponsor can no longer abort depending on the result; the operator still can (F6). Tests: `raffle.enter_changing_the_commitment`, `raffle.draw_with_the_wrong_secret`, `raffle.draw_with_the_secrets_swapped`, `draw.winner_always_an_entrant`.
 - **I6. The prize goes only to the winner, or back to the sponsor after `recovery_time`.** Draw requires the computed winner's key to receive both the prize input's value and the promised totals (F1). The vesting validator requires the raffle's withdraw-0 to claim, and Open forces `end_time <= close_time` and `recovery_time > reveal_deadline`, and a well-formed bundle (F3). Void takes no vesting input. Tests: `raffle.draw_paying_someone_else`, `raffle.draw_paying_only_part_of_the_prize`, `raffle.draw_with_a_dust_copy_of_the_prize`, `raffle.void_that_takes_the_prize`.
 - **I7. A prize can't be claimed by a different raffle.** The prize datum must equal the raffle's `prize`, only one vesting input is allowed, and since F2 each raffle locks its own prize when it opens. Two raffles may have identical prize datums (the datum has no raffle id), but each has its own funded UTxO, and F1 stops a draw from settling for less. Tests: `raffle.draw_claiming_a_different_prize`, `raffle.draw_claiming_two_prizes`, `raffle.open_without_locking_the_prize`.
 
@@ -45,12 +46,16 @@ Also relied on throughout: the thread NFT is unique (its name is the hash of a s
 | F4 | Low | The operator could be its own sponsor | Fixed (trivial case only) |
 | F5 | Medium | One ticket burn or one winner payment could count for two raffle deployments | Fixed |
 | F6 | Medium | The last party to reveal holds a free option to abort | Fixed for the sponsor; operator veto accepted |
-| F7 | Medium | A raffle can be filled up with many small entries | Accepted, needs a decision |
+| F7 | Medium | A raffle can be filled up with many small entries | Mitigated (ceiling about 490 with reference scripts); accepted |
 | F8 | Low | Anyone who sees the secrets can submit the draw | Accepted |
 | F9 | Low | The state UTxO's ada, paid by entrants, goes to whoever settles | Accepted |
 | F10 | Informational | The raffle's withdraw-0 authorises every `Script(raffle)` check in the transaction | Accepted |
 | F11 | Informational | Settings changes apply to raffles already open | Accepted |
 | F12 | Informational | Tickets are transferable, so the cap is per key, not per person | Accepted |
+| F13 | Medium | Entry boxes could be taken by a Void (or any raffle spend other than EnterBatch) | Fixed |
+| F14 | Informational | Entry boxes are identified by shape, not by script hash | Accepted, reasoning below |
+| F15 | Low | Anyone can create a box naming any player, and the sweeper chooses which boxes go in | Accepted |
+| F16 | Low | A long sponsor secret or a full datum can make the reveal too big | Accepted |
 | B1 | High (demo trust) | The demo backend holds both secrets, the operator key and the issuer key | Open, needs a decision |
 | B2 | High | Unauthenticated cashier and merchant endpoints mint tickets for anyone | Open |
 | B3 | Medium | New-address funding lets anyone drain the backend wallet | Open |
@@ -115,9 +120,11 @@ Still accepted: the operator reveals second, so after the sponsor's reveal it ca
 
 Tests: `raffle.reveal_after_close`, `raffle.reveal_before_close`, `raffle.reveal_after_the_deadline`, `raffle.reveal_without_the_sponsor`, `raffle.reveal_the_wrong_secret`, `raffle.reveal_twice`, `raffle.reveal_changing_the_entries`, `raffle.reveal_with_another_script_input`, `raffle.reveal_while_minting`, `raffle.reveal_taking_the_thread_nft`, `raffle.draw_before_the_sponsor_reveals`, `raffle.draw_with_the_wrong_sponsor_secret`, `raffle.open_with_the_sponsor_secret_already_revealed`, `raffle.draw_after_the_reveal_deadline_is_still_allowed`.
 
-### F7. A raffle can be filled up with many small entries (medium, accepted, needs a decision)
+### F7. A raffle can be filled up with many small entries (medium, mitigated, accepted)
 
-Entries live in one datum, and every Enter rewrites it. With inline scripts the Enter transaction hits the 16 KB size limit at roughly 250 distinct players (see measured limits). After that nobody new can enter, so an attacker with about 250 keys holding one ticket each can close a raffle to everyone else. With the current backend, tickets are free (one scan per shop per address per day) and addresses are free (B2, B3), so this is cheap. Options: publish the raffle validator as a reference script (roughly doubles the limit), a minimum entry size, or the one-UTxO-per-entry design from the spec's limitations.
+Entries live in one datum, and every Enter or sweep rewrites it, so the number of distinct players per raffle is capped by the 16,384-byte transaction size. Once a raffle is full nobody new can enter, so an attacker with enough keys holding one ticket each can close a raffle to everyone else. With the current backend, tickets and addresses are cheap (B2, B3).
+
+Second round: with the scripts published as reference scripts, the measured ceiling is **493 distinct players** (it was about 250 with inline scripts), and entry boxes let the operator sweep many players at once instead of each player contending for the state. The attack still works, it just needs about twice as many keys. Remaining options: a minimum entry size, or the one-UTxO-per-entry design from the spec's limitations.
 
 ### F8. Anyone who sees the secrets can submit the draw (low, accepted)
 
@@ -142,6 +149,31 @@ If the settings UTxO is closed, Issue, Open, Enter and Void stop working. Draw d
 ### F12. Tickets are transferable, so the cap is per key (informational, accepted)
 
 Tickets are plain native assets. Anyone can move tickets between keys, and the cap of 50 is per verification key per raffle. A person with many keys can enter more than 50 tickets. The spec accepts this. Fairness per ticket is not affected: each ticket still has the same chance.
+
+### F13. Entry boxes could be taken by a Void (medium, fixed during the second round)
+
+The first version of the `entry_box` `Sweep` check only asked that the box's raffle state be spent in the same transaction. Void spends the state too (with `Settle`) and did not restrict other script inputs, so an operator voiding a raffle could add every unswept box for it and keep the tickets and ada. Fixed twice over: Void now refuses any other script input, and `Sweep` now requires the raffle's thread NFT in an output at the raffle script and no mint or burn under the raffle policy, which only `EnterBatch` produces (argument in F14).
+
+Tests: `raffle.void_with_an_entry_box` (failed before the Void fix, checked by removing it), `entry_box.sweep_in_a_void`, `entry_box.sweep_in_an_open`, `entry_box.sweep_into_another_raffle`, `entry_box.sweep_with_the_nft_elsewhere`, `entry_box.sweep_without_the_raffle`.
+
+### F14. Entry boxes are identified by shape, not by script hash (informational, accepted)
+
+`entry_box` is parameterised by the raffle hash, so the raffle can't also know the `entry_box` hash without a cycle. Instead, in `EnterBatch` every script-locked input other than the raffle state must be an entry box for this raffle (inline `EntryBox` datum with this `raffle_id`, only ada plus a positive amount of this week's tickets, player not the operator), or the transaction fails. Key-locked inputs are ignored, even if they carry an `EntryBox`-shaped datum (`raffle.batch_ignores_key_locked_lookalikes`). Why this is safe without the hash:
+
+- Credited tickets are always burned: the transaction must burn exactly the credited total, so a "box" at some other script can't create entries out of nothing. Its tickets count for the player its datum names, exactly as if it had been a real box (`raffle.batch_burning_less_than_the_boxes_hold`).
+- Real boxes can't be taken any other way: `Sweep` requires the raffle's NFT in an output at the raffle script and no raffle-policy mint or burn. The NFT exists once and only sits in its state, so the state was spent and continued. With no raffle mint, the transaction is not an Open (which mints) or a Draw or Void (which burn). Of the spends that continue the state, Enter and Reveal refuse any other script input. That leaves `EnterBatch`, which credits the box.
+- Double satisfaction: one raffle state per transaction, and a box only names one raffle. A second validator that also counted the same boxes would be another script input, which `EnterBatch` refuses unless it is shaped like a box.
+- Boxes that hold anything else (another token, last week's tickets) are refused rather than letting the sweeper keep the extra (`raffle.batch_with_a_box_holding_another_token`, `raffle.batch_with_last_weeks_tickets`).
+
+Entries are now kept sorted by player key so a batch can be merged into them in one pass. The credits from the boxes are merge-sorted on-chain, so the cost grows with boxes times log of boxes, plus the number of players already in. The draw still walks the entries in datum order, so this changes nothing about fairness, but it does change which ticket index belongs to which player compared with the old "first entry" order. The off-chain `addEntries` matches it (`contract.test.ts`).
+
+### F15. Anyone can create a box naming any player, and the sweeper chooses (low, accepted)
+
+Creating a box is a plain payment, so anyone can lock their own tickets in a box naming someone else. That only gives tickets away, but it counts toward that player's cap, so an attacker who is willing to burn its own tickets can push a player near the cap. A box that would put its player over the cap makes the whole sweep fail, so the off-chain `sweep` leaves such boxes out; only the named player can reclaim them. The sweeper (anyone, normally the operator) also chooses which boxes go in, and can leave a player's box out until close. Players can still enter directly with Enter or reclaim their box at any time. The boxes' min ada (1.5 ada each in the builder) goes to the sweeper, so in production the backend should fund boxes.
+
+### F16. A long sponsor secret or a full datum can make the reveal too big (low, accepted)
+
+Reveal carries the whole datum plus the secret. Measured at 493 players, the reveal transaction is 16,113 bytes, about 130 bytes smaller than the last sweep that fit, so with a normal 32-byte secret a raffle that could be filled can still be revealed. The secret's length is not bounded on-chain (only its hash is committed), so a sponsor that chose a very long secret could make its own reveal impossible on a full raffle. That is the same as refusing to reveal: the raffle is voided and the sponsor gets its prize back, publicly.
 
 ## Backend findings (`frontend/server/api.ts`)
 
@@ -178,27 +210,52 @@ Not changed in this review (another person is editing `frontend/`). These matter
 - Prize lookup: fixed as part of F1 to skip UTxOs holding less than the promised prize.
 - `openRaffle` now sets `recovery_time = reveal_deadline + 24 h` (it was `+ 1 ms`), so a late draw does not race the sponsor's `Cancel`.
 - Yaci DevKit's address query sometimes reports a `dataHash` for an inline datum that is not the hash of the datum bytes, and Mesh then refuses the UTxO (this was the intermittent integration-test failure). `withConsistentDatum` drops such a hash; the ledger does not use it for inline datums.
-- `enter` overestimates the minimum ada (60 bytes per entry against about 32 real), which is safe.
+- `enter` and `sweep` overestimate the minimum ada (60 bytes per entry against about 32 real), which is safe.
+- Reference scripts: `deployReferenceScripts` parks the raffle, tickets and entry_box scripts at the address of a native script that can only be satisfied before slot 0, so nobody can ever spend or remove them. Builders use them when `Deployment.refScripts` is set and attach the scripts inline otherwise.
+- `draw` now reads the sponsor's secret from the datum, and its old `sponsorSecretHex` argument is optional and only checked. The backend's `/api/admin/draw` (not changed here) must call `revealSponsor` with the sponsor wallet after close and before drawing, or the draw will refuse to build.
+- On the Yaci devnet, a validity range ending more than a few minutes ahead is refused as `PastHorizon` (the devnet's short epochs). The builders end their ranges at most 10 minutes ahead, which is fine on preprod and mainnet; devnet tests use raffles that close within a few minutes.
 
 ## Known limitations
 
 - Fairness assumes operator and sponsor do not collude and keep their secrets until close. A randomness oracle would remove that assumption.
 - The operator can still veto a winner after the sponsor's reveal by not drawing (F6). Players then lose that week's tickets.
 - Ticket supply is only as good as the issuer and the backend's anti-cheat rules (B2, B3).
-- The preprod deployment from commit `a15b37f` uses the old raffle validator. The fixes here change the raffle hash (now `aa3bbbd7...`), so the new validator needs a new deployment and the old raffles should be retired (F5 residual). The tickets hash is unchanged.
+- The preprod deployment from commit `a15b37f` uses the old raffle validator. Both review rounds change the raffle hash, so the new validator needs a new deployment and the old raffles should be retired (F5 residual). The tickets hash is unchanged; `entry_box` is new.
 - Junk UTxOs sent to the raffle address without a thread NFT can never be spent. That only costs whoever sent them.
-- No external audit, no formal verification, and the integration test covers only the happy path.
+- No external audit, no formal verification, and the devnet integration test covers only the happy path (plus the cap and the measurement run).
 
 ## Measured limits
 
-Measured with `aiken check` budget probes in `validators/raffle.ak` (`budget_*`), where each existing player has 50 tickets and a new player appends at the end (the worst case). The probes include the cost of building the test transaction, measured separately with `budget_fixture_*` and subtracted below.
+Measured on the local Yaci devnet (protocol limits there match mainnet: 16,384 bytes per transaction, 16.5 M memory and 10 G steps per transaction) with `off-chain/src/measure.integration.test.ts` (`LA_VUELTA_MEASURE=1`), and with `aiken check` budget probes (`budget_*`) for the per-step costs. Players in boxes hold 10 tickets each; the number of tickets does not matter, only the number of distinct players.
 
-| Probe | Memory (whole test) | Fixture only | Validator, approx. |
+**Players per raffle.** With reference scripts the measurement filled a raffle to **493 distinct players**; after that even a sweep of one box (16,389 bytes) or a single Enter (16,409 bytes) is over the size limit. Reveal at 493 players: 16,113 bytes, 2.39 M memory. Draw at 493 players: 2,474 bytes, 3.16 M memory, accepted by the ledger. So the size limit binds long before the draw's budget. With inline scripts the ceiling is roughly 200 players (estimate: about 9.6 KB of scripts in each Enter or sweep).
+
+**Boxes per sweep.** Each box adds about 84 bytes and 0.2 M memory to a sweep; each player already in adds about 31 bytes and 13 k to 20 k memory.
+
+| Scripts | Players already in | Largest sweep | Binding limit |
 |---|---|---|---|
-| Enter, 300 players | 9.94 M | 4.90 M | 5.0 M |
-| Enter, 450 players | 14.64 M | 7.28 M | 7.4 M |
-| Draw, 450 players | 11.18 M | not measured separately | under 11.2 M |
+| Inline | 0 | 65 boxes (16,078 bytes, 12.7 M) | size (70 boxes = 16,738 bytes) |
+| Reference | 0 | 80 boxes (7,681 bytes, 15.9 M), accepted by the ledger | memory |
+| Reference | 80 | 70 boxes (9,262 bytes, 15.3 M) | memory |
+| Reference | 260 | 60 boxes (13,997 bytes, 15.9 M) | memory |
+| Reference | 320 to 410 | 30 boxes | size from here on |
+| Reference | 440 to 455 | 15 boxes | size |
+| Reference | 470 to 477 | 7 boxes | size |
+| Reference | 484 to 492 | 3, then 1 box | size |
 
-The per-transaction limit on preprod is 14 M memory and 10 G CPU. On a real node the datum also has to be decoded from `Data` in each handler (the probes pass it typed to `spend`), so the real cost is higher than the probe; we estimate 20 to 40 percent more.
+A safe default for the backend is sweeps of 50 boxes while under 300 players, and smaller after that; the off-chain `sweep` takes any list, and a too-large one fails to build rather than on-chain.
 
-Transaction size is the tighter limit. Each entry adds about 32 bytes to the datum, and Enter carries the whole new datum in its output. The raffle script is 6,070 bytes and the tickets script 1,151 bytes; the off-chain builder puts both inline in the Enter transaction. With about 1 KB of other transaction content, that leaves room for roughly **250 distinct players** per raffle (estimate, 16,384-byte limit). Publishing both scripts as reference scripts would raise that to about 450, but then the Draw budget at that size is close to the limit and must be measured on a devnet first. Until then keep raffles under about 250 distinct players, which also caps the Draw cost well inside the budget. Number of tickets per player does not matter, only the number of distinct players.
+**Fees** (devnet, reference scripts, small raffle unless stated):
+
+| Transaction | Fee | Size | Memory |
+|---|---|---|---|
+| Create one entry box (plain payment) | 0.174 ada | 319 bytes | none |
+| Reclaim an entry box | 0.189 ada | 404 bytes | 26 k |
+| Sweep, 2 boxes | 0.420 ada | 1,056 bytes | 0.79 M |
+| Sweep, each extra box | about 0.020 ada | about 84 bytes | about 0.2 M |
+| Single Enter | 0.387 ada | 1,065 bytes | 0.49 M |
+| Sponsor reveal | 0.347 ada (1.19 ada at 493 players) | 921 bytes | 0.31 M |
+| Draw | 0.441 ada (0.742 ada at 493 players) | 2,514 bytes | 0.60 M |
+| Open with prize lock | 0.369 ada | 1,087 bytes | 0.43 M |
+
+Each box also locks 1.5 ada of min ada, which the sweeper receives. A sweep of 50 boxes therefore costs about 1.34 ada in fees and returns 75 ada of box ada to the sweeper; the boxes' creators paid 50 x (0.174 + 1.5) ada.
