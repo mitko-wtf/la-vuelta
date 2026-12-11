@@ -58,6 +58,25 @@ pub type RaffleSpend {
   Settle
   /// The sponsor publishes its secret into the datum, after close.
   Reveal { sponsor_secret: ByteArray }
+  /// Sweep entry boxes into the raffle: every other script input is a box for
+  /// this raffle, and its tickets are added to its player's entry.
+  EnterBatch
+}
+
+/// Datum of an entry box: a UTxO at the `entry_box` script holding a player's
+/// tickets for one raffle until they are swept in (or reclaimed).
+pub type EntryBox {
+  player: VerificationKeyHash,
+  raffle_id: AssetName,
+}
+
+/// Redeemer for spending an entry box.
+pub type EntryBoxAction {
+  /// The player takes the box back. Any time.
+  Reclaim
+  /// The box is swept into its raffle by an `EnterBatch` spend of that
+  /// raffle's state in the same transaction.
+  Sweep
 }
 
 /// Redeemer for the raffle thread NFT policy.

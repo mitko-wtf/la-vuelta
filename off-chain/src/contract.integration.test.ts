@@ -161,10 +161,13 @@ async function freshWallet(provider: YaciProvider, ada: string) {
 
     let raffle = await operator.raffle(opened.raffleId);
     expect(raffle.total).toBe(50);
-    expect(raffle.entries).toEqual([
-      { player: alice.key, tickets: 30 },
-      { player: bob.key, tickets: 20 },
-    ]);
+    // Entries are kept sorted by player key.
+    expect(raffle.entries).toEqual(
+      [
+        { player: alice.key, tickets: 30 },
+        { player: bob.key, tickets: 20 },
+      ].sort((a, b) => (a.player < b.player ? -1 : 1)),
+    );
 
     // The cap holds on-chain: Alice has 30 in, another 25 would make 55 > 50.
     // Bob still holds 10 tickets; that entry is fine, so only Alice's fails.

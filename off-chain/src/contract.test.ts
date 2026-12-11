@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addEntries,
   commitmentOf,
   deriveScripts,
   hasBundledBlueprint,
@@ -14,6 +15,25 @@ const alice = "a11ce0000000000000000000000000000000000000000000000000e4";
 const bob = "b0b000000000000000000000000000000000000000000000000000e5";
 
 describe("draw helpers", () => {
+  it("keeps entries sorted by player key, one per player, like the validator", () => {
+    const op = "0b0000000000000000000000000000000000000000000000000000e1";
+    expect(
+      addEntries(
+        [{ player: bob, tickets: 5 }],
+        [
+          { player: alice, tickets: 10 },
+          { player: bob, tickets: 2 },
+          { player: op, tickets: 1 },
+          { player: alice, tickets: 3 },
+        ],
+      ),
+    ).toEqual([
+      { player: op, tickets: 1 },
+      { player: alice, tickets: 13 },
+      { player: bob, tickets: 7 },
+    ]);
+  });
+
   it("serialises entries exactly as Plutus serialiseData does", () => {
     // The same bytes are asserted on-chain in on-chain/lib/la_vuelta/draw.ak
     // (`entries_serialise_like_off_chain`), so the off-chain winner matches.

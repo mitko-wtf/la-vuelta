@@ -14,6 +14,7 @@ Two contracts of our own, plus two from ContractsLibrary used unchanged:
 | `vesting` | ContractsLibrary linear vesting (used as is) | Holds each sponsor's prize. The beneficiary is the raffle script, and the sponsor can recover the prize if the raffle is never drawn. |
 | `tickets` | ours | Minting policy for tickets. Only the issuer can create them, and anyone can burn their own. |
 | `raffle` | ours | One state UTxO per raffle: entries, close time, commitment. Validates entering, drawing and voiding, and authorises the prize claim. |
+| `entry_box` | ours | Holds one player's tickets for one raffle until they are swept into it in a batch, or reclaimed. Parameterised by the raffle hash. |
 
 ## 2. Roles
 
@@ -58,7 +59,7 @@ Lives at the raffle script address and holds exactly one **raffle thread NFT** u
 | `commitment` | Operator's `blake2b_256(secret)`, published before any entry. |
 | `sponsor_commitment` | Sponsor's `blake2b_256(sponsor_secret)`. The sponsor signs the opening, so the operator can't pick it. |
 | `prize` | The exact `VestingDatum` of the prize UTxO this raffle pays out. |
-| `entries` | Ordered list of `(player, tickets)`, in order of first entry. |
+| `entries` | List of `(player, tickets)`, one pair per player, sorted by player key (ascending bytes). Sorting lets a batch be merged in one pass. |
 | `total` | Sum of all tickets entered. |
 | `sponsor_reveal` | `None` until the sponsor publishes its secret after close (§4.3), then `Some(sponsor_secret)`. |
 
@@ -87,7 +88,28 @@ Requires:
 - the player signs, and the player is not the operator;
 - the transaction burns exactly `n` tickets of `week` and no other ticket names, and mints nothing under the raffle policy;
 - the player's new count `old + n <= max_tickets_per_player`;
-- one continuation at the same address with the same non-ada value and at least the same ada, and a datum equal to the old one except `entries` (player's count updated, or appended) and `total + n`.
+- one continuation at the same address with the same non-ada value and at least the same ada, no reference script, and a datum equal to the old one except `entries` (player's count updated, or inserted in key order) and `total + n`.
+
+### 4.2b Entry boxes and batched entry
+
+Entering one by one makes every player contend for the same state UTxO and rewrites the whole datum each time. Entry boxes let many players enter in one transaction.
+
+**Create a box.** A plain payment, no script runs: the player sends their tickets of the raffle's week, plus min ada, to the `entry_box` address with an inline datum `EntryBox { player, raffle_id }`. Anyone can create a box naming anyone; it only gives tickets away.
+
+**Reclaim.** `entry_box` spend with `Reclaim`: the datum's `player` signs. Any time.
+
+**Sweep.** `entry_box` spend with `Sweep`: the box's raffle continues in this transaction (an output at the raffle script holds the thread NFT `(raffle, raffle_id)`) and nothing is minted or burned under the raffle policy. That combination is only possible with the raffle's `EnterBatch` (see SECURITY.md for the argument), which does the accounting.
+
+**EnterBatch** (raffle spend). Requires:
+- exactly one raffle input, holding its thread NFT;
+- validity range entirely before `close_time`;
+- every other script-locked input is an entry box for this raffle: inline `EntryBox` datum with this `raffle_id`, a value of only ada and `n > 0` tickets of `week`, and a `player` who is not the operator; otherwise the transaction fails. Key-locked inputs are ignored;
+- at least one ticket is credited;
+- each box's tickets are added to its player's entry (several boxes of one player add up), and every touched player stays within `max_tickets_per_player`;
+- the transaction burns exactly the credited total of `week` tickets, no other ticket names, and mints nothing under the raffle policy;
+- the continuation as in Enter, with `entries` merged and `total` increased by the credited total.
+
+The boxes' ada goes to whoever builds the sweep (normally the operator; in production the backend funds the boxes' min ada). The raffle does not need to know the `entry_box` hash: a "box" at some other script is spent under that script's rules, and its tickets count only if the same number is burned in this transaction.
 
 ### 4.3 Sponsor reveal, then draw
 
@@ -119,7 +141,7 @@ For a raffle that can't be drawn. The withdraw handler with `Void` requires:
 - the operator signs;
 - either `total == 0` and the validity range is entirely after `close_time`, or the validity range is entirely after `reveal_deadline`;
 - the thread NFT is burned;
-- no input at the vesting address (the prize stays locked for the sponsor to recover through vesting `Cancel` after `recovery_time`).
+- no input at the vesting address (the prize stays locked for the sponsor to recover through vesting `Cancel` after `recovery_time`), and no other script input at all (entry boxes stay with their players).
 
 ### 4.5 Issue and burn tickets
 
@@ -141,5 +163,5 @@ For a raffle that can't be drawn. The withdraw handler with `Void` requires:
 - **Two-party randomness.** The result depends on both the operator's and the sponsor's secrets. Neither can predict it alone while entries are open, so neither can steer it by entering under other keys. If operator and sponsor collude, they could; a randomness oracle (Charli3, Orcfax) would remove that too.
 - **A party can refuse to reveal.** Then the raffle is voided after `reveal_deadline` and the prize goes back to the sponsor through vesting `Cancel`. The sponsor reveals first, without knowing the result, so its refusal can't depend on who wins; it only gets its own prize back, in public, which is a reputational cost. The operator reveals second and so can know the winner before deciding; refusing gains it nothing and returns the prize to the sponsor, but it can veto a winner. Players lose that week's entered tickets.
 - **Ticket issuing is trusted.** On-chain we only check the issuer's signature. Anti-cheat (location, cashier one-time codes, limits per day) is enforced by the backend before signing.
-- **Scale.** Entries live in one datum, so a raffle tops out at a few hundred distinct players per week. Enough for one barrio. The next step is one UTxO per entry, with a Merkle root fixed at close.
+- **Scale.** Entries live in one datum, so a raffle tops out at a few hundred distinct players per week (see SECURITY.md for measured limits). Enough for one barrio. Entry boxes remove contention and batch the datum rewrites, but not the size of the datum. The next step is one UTxO per entry, with a Merkle root fixed at close.
 - **Legal.** Argentine promotions must allow free participation ("sin obligación de compra"). The free daily ticket per shop is that route, and it's off-chain policy.

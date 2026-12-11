@@ -12,7 +12,7 @@ use aiken/cbor
 use aiken/collection/dict
 use aiken/collection/list
 use aiken/collection/pairs
-use aiken/crypto.{ScriptHash, blake2b_256}
+use aiken/crypto.{ScriptHash, VerificationKeyHash, blake2b_256}
 use aiken/interval.{is_entirely_after, is_entirely_before}
 use aiken/primitive/bytearray
 use cardano/address.{Credential, Script, VerificationKey}
@@ -28,12 +28,12 @@ use contracts_library/withdraw_zero.{accept_registration}
 use la_vuelta/draw
 use la_vuelta/fixtures as fx
 use la_vuelta/model.{
-  CloseThread, Draw, Enter, Open, RaffleDatum, RaffleMint, RaffleSpend,
+  CloseThread, Config, Draw, Enter, EnterBatch, EntryBox, Open, RaffleDatum, RaffleMint, RaffleSpend,
   RaffleWithdraw, Reveal, Settle, Void,
 }
 use la_vuelta/utils.{
-  add_entry, inputs_at, outputs_at, paid_to_key, promised, read_config,
-  value_covers,
+  add_entry, inputs_at, merge_entries, outputs_at, paid_to_key, promised,
+  read_config, sort_credits, value_covers,
 }
 
 validator raffle(
@@ -106,7 +106,8 @@ validator raffle(
     when redeemer is {
       Enter { player, amount } -> {
         let config = read_config(tx, settings_policy, settings_token_name)
-        let (entries, count) = add_entry(d.entries, player, amount)
+        let entries =
+          add_entry(d.entries, player, amount, config.max_tickets_per_player)
         let next = continuation(tx.outputs, own_input.output)
         and {
           // Exactly one raffle per transaction, holding its thread NFT.
@@ -127,10 +128,27 @@ validator raffle(
             Pair(d.week, -amount),
           ],
           (assets.tokens(tx.mint, own_hash) |> dict.to_pairs) == [],
-          // Cap per player per raffle.
-          count <= config.max_tickets_per_player,
           // The state continues with only entries and total changed.
           next == RaffleDatum { ..d, entries: entries, total: d.total + amount },
+        }
+      }
+      // Sweep entry boxes in. Every other script input must be an entry box
+      // for this raffle (see `credit_boxes`), and the burn must match.
+      EnterBatch -> {
+        let config = read_config(tx, settings_policy, settings_token_name)
+        let (entries, added) =
+          credit_boxes(tx.inputs, own_ref, d, config, ticket_policy)
+        let next = continuation(tx.outputs, own_input.output)
+        and {
+          list.length(inputs_at(tx.inputs, own_credential)) == 1,
+          assets.quantity_of(own_input.output.value, own_hash, d.raffle_id) == 1,
+          is_entirely_before(tx.validity_range, d.close_time),
+          added > 0,
+          (assets.tokens(tx.mint, ticket_policy) |> dict.to_pairs) == [
+            Pair(d.week, -added),
+          ],
+          (assets.tokens(tx.mint, own_hash) |> dict.to_pairs) == [],
+          next == RaffleDatum { ..d, entries: entries, total: d.total + added },
         }
       }
       // Draw or void: the withdraw-0 handler below must run and approve.
@@ -218,6 +236,9 @@ validator raffle(
           list.has(tx.extra_signatories, config.operator),
           // The prize is not touched: the sponsor recovers it via vesting.
           prize_inputs == [],
+          // Nothing else locked by a script is spent alongside (in particular
+          // no entry boxes, which stay with their players).
+          only_script_input(tx.inputs, state.output_reference),
           or {
             d.total == 0 && is_entirely_after(tx.validity_range, d.close_time),
             is_entirely_after(tx.validity_range, d.reveal_deadline),
@@ -250,6 +271,70 @@ fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
     // lets the locker `Cancel` it, which would make the raffle undrawable.
     bundle_well_formed(p.vesting),
   }
+}
+
+/// Credit every entry box in `inputs` to its player. A box is any input,
+/// other than the raffle state, whose payment credential is a script. Every
+/// such input must be a box for this raffle (inline `EntryBox` datum with our
+/// `raffle_id`, holding only ada and a positive number of this week's
+/// tickets) or the whole transaction fails. Returns the new entries and the
+/// number of tickets credited; the caller checks that exactly that many are
+/// burned.
+///
+/// We don't check which script holds a box. The real `entry_box` script only
+/// lets a box be swept by an `EnterBatch` of its own raffle, so its tickets
+/// can't be taken any other way. A "box" at some other script is spent under
+/// that script's rules, and its tickets are credited only if the same number
+/// is burned in this transaction, so it can't create entries out of nothing.
+fn credit_boxes(
+  inputs: List<Input>,
+  own_ref: OutputReference,
+  d: RaffleDatum,
+  config: Config,
+  ticket_policy: PolicyId,
+) -> (Pairs<VerificationKeyHash, Int>, Int) {
+  let raffle_id = d.raffle_id
+  let week = d.week
+  let operator = config.operator
+  // Tickets per player across this transaction's boxes, sorted by player.
+  let credits =
+    list.foldl(
+      inputs,
+      [],
+      fn(input, acc) {
+        when input.output.address.payment_credential is {
+          VerificationKey(_) -> acc
+          Script(_) ->
+            if input.output_reference == own_ref {
+              acc
+            } else {
+              expect InlineDatum(raw) = input.output.datum
+              expect box: EntryBox = raw
+              // Only ada and one asset class: this week's tickets.
+              expect [_ada, Pair(policy, tokens)] =
+                assets.to_dict(input.output.value) |> dict.to_pairs
+              expect [Pair(name, tickets)] = dict.to_pairs(tokens)
+              expect and {
+                  box.raffle_id == raffle_id,
+                  policy == ticket_policy,
+                  name == week,
+                  tickets > 0,
+                  box.player != operator,
+                }
+              [Pair(box.player, tickets), ..acc]
+            }
+        }
+      },
+    )
+  let added = list.foldl(credits, 0, fn(Pair(_, tickets), sum) { tickets + sum })
+  (
+    merge_entries(
+      d.entries,
+      sort_credits(credits),
+      config.max_tickets_per_player,
+    ),
+    added,
+  )
 }
 
 /// The single continuation of `own` at the same address: same non-ada value,
@@ -1327,4 +1412,275 @@ test reveal_taking_the_thread_nft() fail {
 
 test open_with_the_sponsor_secret_already_revealed() fail {
   run_open(open_tx(fx.revealed(fresh())))
+}
+
+// EnterBatch (entry boxes) ----------------------------------------------------
+
+fn batch_tx(
+  before: RaffleDatum,
+  after: RaffleDatum,
+  boxes: List<Input>,
+  burned: Int,
+) -> Transaction {
+  Transaction {
+    ..fx.base_tx(),
+    inputs: list.concat([fx.raffle_input(before), fx.wallet_input(fx.operator, 5)], boxes),
+    outputs: [fx.raffle_output(after)],
+    mint: assets.from_asset(fx.ticket_policy, fx.week, -burned),
+    validity_range: fx.before_close(),
+  }
+}
+
+fn run_batch(before: RaffleDatum, tx: Transaction) -> Bool {
+  raffle.spend(
+    fx.settings_policy,
+    fx.settings_token_name,
+    fx.ticket_policy,
+    fx.vesting_hash,
+    Some(before),
+    EnterBatch,
+    fx.out_ref(0),
+    tx,
+  )
+}
+
+fn two_boxes() -> List<Input> {
+  [fx.box_input(fx.alice, 10, 20), fx.box_input(fx.bob, 5, 21)]
+}
+
+test batch_two_new_players() {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  run_batch(before, batch_tx(before, after, two_boxes(), 15))
+}
+
+test batch_out_of_key_order() fail {
+  let before = fx.raffle_datum([Pair(fx.bob, 20)], 20)
+  let after = fx.raffle_datum([Pair(fx.bob, 25), Pair(fx.alice, 10)], 35)
+  run_batch(before, batch_tx(before, after, two_boxes(), 15))
+}
+
+test enter_inserts_in_key_order() {
+  let before = fx.raffle_datum([Pair(fx.bob, 20)], 20)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 20)], 30)
+  run_enter(before, fx.alice, 10, enter_tx(before, after, fx.alice, 10))
+}
+
+test batch_adds_to_an_existing_entry() {
+  let before = fx.raffle_datum([Pair(fx.bob, 20)], 20)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 25)], 35)
+  run_batch(before, batch_tx(before, after, two_boxes(), 15))
+}
+
+test batch_same_player_two_boxes_over_the_cap() fail {
+  let before = fx.raffle_datum([Pair(fx.alice, 30)], 30)
+  let boxes = [fx.box_input(fx.alice, 15, 20), fx.box_input(fx.alice, 10, 21)]
+  let after = fx.raffle_datum([Pair(fx.alice, 55)], 55)
+  run_batch(before, batch_tx(before, after, boxes, 25))
+}
+
+test batch_burning_less_than_the_boxes_hold() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  run_batch(before, batch_tx(before, after, two_boxes(), 10))
+}
+
+test batch_crediting_the_wrong_player() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.bob, 15)], 15)
+  run_batch(before, batch_tx(before, after, two_boxes(), 15))
+}
+
+test batch_with_a_box_for_another_raffle() fail {
+  let before = fx.raffle_datum([], 0)
+  let other =
+    Input {
+      ..fx.box_input(fx.alice, 10, 20),
+      output: Output {
+        ..fx.box_input(fx.alice, 10, 20).output,
+        datum: InlineDatum(EntryBox { player: fx.alice, raffle_id: "another" }),
+      },
+    }
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  run_batch(before, batch_tx(before, after, [other], 10))
+}
+
+test batch_with_last_weeks_tickets() fail {
+  let before = fx.raffle_datum([], 0)
+  let old =
+    Input {
+      ..fx.box_input(fx.alice, 10, 20),
+      output: Output {
+        ..fx.box_input(fx.alice, 10, 20).output,
+        value: assets.from_lovelace(1_500_000)
+          |> assets.add(fx.ticket_policy, "2026-W49", 10),
+      },
+    }
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let tx = batch_tx(before, after, [old], 0)
+  run_batch(
+    before,
+    Transaction { ..tx, mint: assets.from_asset(fx.ticket_policy, "2026-W49", -10) },
+  )
+}
+
+/// A box holding anything else (here a second token) is refused rather than
+/// letting the sweeper keep the extra asset.
+test batch_with_a_box_holding_another_token() fail {
+  let before = fx.raffle_datum([], 0)
+  let extra =
+    Input {
+      ..fx.box_input(fx.alice, 10, 20),
+      output: Output {
+        ..fx.box_input(fx.alice, 10, 20).output,
+        value: assets.add(fx.box_input(fx.alice, 10, 20).output.value, fx.settings_policy, "nft", 1),
+      },
+    }
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  run_batch(before, batch_tx(before, after, [extra], 10))
+}
+
+test batch_with_an_empty_box() fail {
+  let before = fx.raffle_datum([], 0)
+  let empty =
+    Input {
+      ..fx.box_input(fx.alice, 10, 20),
+      output: Output { ..fx.box_input(fx.alice, 10, 20).output, value: assets.from_lovelace(1_500_000) },
+    }
+  let after = fx.raffle_datum([Pair(fx.alice, 0)], 0)
+  run_batch(before, batch_tx(before, after, [empty], 0))
+}
+
+test batch_with_an_operator_box() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.operator, 10)], 10)
+  run_batch(before, batch_tx(before, after, [fx.box_input(fx.operator, 10, 20)], 10))
+}
+
+test batch_after_close() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  let tx = batch_tx(before, after, two_boxes(), 15)
+  run_batch(before, Transaction { ..tx, validity_range: fx.after_close() })
+}
+
+test batch_with_no_boxes() fail {
+  let before = fx.raffle_datum([], 0)
+  run_batch(before, batch_tx(before, before, [], 0))
+}
+
+/// Any other script input must be a box for this raffle; here the prize.
+test batch_with_another_script_input() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  let tx = batch_tx(before, after, two_boxes(), 15)
+  run_batch(
+    before,
+    Transaction { ..tx, inputs: list.concat(tx.inputs, [fx.prize_input(fx.prize())]) },
+  )
+}
+
+test batch_minting_a_raffle_token_on_the_side() fail {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  let tx = batch_tx(before, after, two_boxes(), 15)
+  run_batch(before, Transaction { ..tx, mint: assets.add(tx.mint, fx.raffle_hash, "x", 1) })
+}
+
+/// A key-locked input carrying an EntryBox-shaped datum is not a box: it is
+/// ignored, so its tickets can't be credited.
+test batch_ignores_key_locked_lookalikes() fail {
+  let before = fx.raffle_datum([], 0)
+  let lookalike =
+    Input {
+      ..fx.box_input(fx.alice, 10, 20),
+      output: Output {
+        ..fx.box_input(fx.alice, 10, 20).output,
+        address: address.from_verification_key(fx.alice),
+      },
+    }
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  run_batch(before, batch_tx(before, after, [lookalike], 10))
+}
+
+/// Entry boxes left at close can't be taken by a void.
+test void_with_an_entry_box() fail {
+  let tx = void_tx(fx.raffle_datum([], 0), fx.after_close())
+  run_void(Transaction { ..tx, inputs: list.concat(tx.inputs, [fx.box_input(fx.alice, 10, 20)]) })
+}
+
+// Budget probes for EnterBatch: `b` new players' boxes swept into a raffle
+// that already has `n` players (worst case: every box appends at the end).
+
+fn batch_with(n: Int, b: Int) -> Bool {
+  batch_with_mode(n, b, False)
+}
+
+fn batch_with_mode(n: Int, b: Int, fixture_only: Bool) -> Bool {
+  let existing = many(n)
+  let boxes =
+    list.range(1, b)
+      |> list.map(
+          fn(i) {
+            let key =
+              bytearray.concat(
+                #"ff000000000000000000000000000000000000000000000000",
+                bytearray.from_int_big_endian(i, 3),
+              )
+            fx.box_input(key, 10, 100 + i)
+          },
+        )
+  let added =
+    list.map(
+      boxes,
+      fn(input) {
+        expect InlineDatum(raw) = input.output.datum
+        expect box: EntryBox = raw
+        Pair(box.player, 10)
+      },
+    )
+  let before = fx.raffle_datum(existing, 50 * n)
+  let after = fx.raffle_datum(list.concat(existing, added), 50 * n + 10 * b)
+  let tx = batch_tx(before, after, boxes, 10 * b)
+  if fixture_only {
+    list.length(tx.inputs) > b && before.total < after.total
+  } else {
+    run_batch(before, tx)
+  }
+}
+
+test budget_batch_fixture_100_plus_40() {
+  batch_fixture(100, 40)
+}
+
+fn batch_fixture(n: Int, b: Int) -> Bool {
+  batch_with_mode(n, b, True)
+}
+
+test budget_batch_0_plus_40() {
+  batch_with(0, 40)
+}
+
+test budget_batch_100_plus_40() {
+  batch_with(100, 40)
+}
+
+test budget_batch_200_plus_40() {
+  batch_with(200, 40)
+}
+
+test budget_batch_fixture_0_plus_40() {
+  batch_fixture(0, 40)
+}
+
+test budget_batch_fixture_200_plus_40() {
+  batch_fixture(200, 40)
+}
+
+test budget_batch_0_plus_20() {
+  batch_with(0, 20)
+}
+
+test budget_batch_fixture_0_plus_20() {
+  batch_fixture(0, 20)
 }

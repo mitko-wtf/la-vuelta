@@ -9,7 +9,7 @@ use cardano/transaction.{
 }
 use contracts_library/settings/types.{SettingsDatum} as settings_types
 use contracts_library/vesting/types.{VestedAsset, VestingDatum}
-use la_vuelta/model.{Config, RaffleDatum, SettingsValue}
+use la_vuelta/model.{Config, EntryBox, RaffleDatum, SettingsValue}
 
 // Script hashes and token names (28-byte hashes).
 pub const settings_policy =
@@ -24,6 +24,10 @@ pub const ticket_policy =
 /// The ContractsLibrary linear vesting validator hash (v0.2.0).
 pub const vesting_hash =
   #"22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1"
+
+/// The entry_box script (parameterised by the raffle hash).
+pub const entry_box_hash =
+  #"e7b000000000000000000000000000000000000000000000000000ee"
 
 pub const raffle_hash =
   #"0aff00000000000000000000000000000000000000000000000000dd"
@@ -183,4 +187,18 @@ pub fn after_deadline() -> interval.Interval {
 
 pub fn base_tx() -> Transaction {
   Transaction { ..placeholder, reference_inputs: [settings_input()] }
+}
+
+/// An entry box for `player` in this raffle holding `tickets` of `week`.
+pub fn box_input(player: ByteArray, tickets: Int, index: Int) -> Input {
+  Input {
+    output_reference: out_ref(index),
+    output: Output {
+      address: address.from_script(entry_box_hash),
+      value: assets.from_lovelace(1_500_000)
+        |> assets.add(ticket_policy, week, tickets),
+      datum: InlineDatum(EntryBox { player, raffle_id }),
+      reference_script: None,
+    },
+  }
 }

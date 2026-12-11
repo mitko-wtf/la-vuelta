@@ -118,6 +118,10 @@ export type Scripts = {
   raffleAddress: string;
   raffleRewardAddress: string;
   vestingHash: string;
+  /** Entry boxes (spec §4.2), parameterised by the raffle hash. */
+  entryBox: PlutusScript;
+  entryBoxHash: string;
+  entryBoxAddress: string;
 };
 
 export type Entry = { player: string; tickets: number };
@@ -301,6 +305,19 @@ export function winnerOf(secretHex: string, sponsorSecretHex: string, entries: E
   throw new Error("Entries do not add up to the total");
 }
 
+/**
+ * Add tickets to entries the way the raffle validator does: entries stay
+ * sorted by player key (ascending bytes, which for same-length lowercase hex
+ * is plain string order), one per player.
+ */
+export function addEntries(entries: Entry[], credits: Entry[]): Entry[] {
+  const byPlayer = new Map(entries.map((e) => [e.player, e.tickets]));
+  for (const c of credits) byPlayer.set(c.player, (byPlayer.get(c.player) ?? 0) + c.tickets);
+  return [...byPlayer.entries()]
+    .map(([player, tickets]) => ({ player, tickets }))
+    .sort((a, b) => (a.player < b.player ? -1 : a.player > b.player ? 1 : 0));
+}
+
 /** Odds of `player` winning, as a fraction of all tickets entered. */
 export function oddsOf(raffle: RaffleState, player: string): number {
   const mine = raffle.entries.find((e) => e.player === player)?.tickets ?? 0;
@@ -370,6 +387,12 @@ export function deriveScripts(
   };
   const raffleHash = resolveScriptHash(raffle.code, LANGUAGE_VERSION);
 
+  const entryBox: PlutusScript = {
+    code: applyParamsToScript(findValidator(blueprint, "entry_box.spend"), [raffleHash], "Mesh"),
+    version: LANGUAGE_VERSION,
+  };
+  const entryBoxHash = resolveScriptHash(entryBox.code, LANGUAGE_VERSION);
+
   return {
     settings,
     settingsPolicy,
@@ -381,6 +404,9 @@ export function deriveScripts(
     raffleAddress: serializePlutusScript(raffle, undefined, networkId).address,
     raffleRewardAddress: scriptHashToRewardAddress(raffleHash, networkId),
     vestingHash,
+    entryBox,
+    entryBoxHash,
+    entryBoxAddress: serializePlutusScript(entryBox, undefined, networkId).address,
   };
 }
 
@@ -650,10 +676,7 @@ export class LaVuelta {
     const { raffle, player, amount } = params;
     const now = params.now ?? Date.now();
     const settings = await this.settingsUtxo();
-    const entries = raffle.entries.map((e) => ({ ...e }));
-    const mine = entries.find((e) => e.player === player);
-    if (mine) mine.tickets += amount;
-    else entries.push({ player, tickets: amount });
+    const entries = addEntries(raffle.entries, [{ player, tickets: amount }]);
     const next: RaffleState = { ...raffle, entries, total: raffle.total + amount };
     // The datum grows with each new player, so the state may need more ada to
     // stay above the minimum UTxO value. The validator allows adding ada.
