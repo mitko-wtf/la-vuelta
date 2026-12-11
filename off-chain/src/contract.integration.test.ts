@@ -4,7 +4,7 @@ import { config as loadDotenv } from "dotenv";
 import { deserializeAddress, MeshWallet, stringToHex, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { commitmentOf, hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
+import { commitmentOf, Deployment, hasBundledBlueprint, LaVuelta, weekLabel } from "./contract.js";
 import { resolveNetwork } from "./node.js";
 
 // End-to-end test of a whole La Vuelta week on a local Yaci devnet:
@@ -92,10 +92,15 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     );
 
     const [seed] = await provider.fetchAddressUTxOs(backend.address);
-    const deployment = {
+    const deployment: Deployment = {
       settingsSeed: { txHash: seed!.input.txHash, outputIndex: seed!.input.outputIndex },
       admin: backend.key,
       applyDelay: 60_000,
+    };
+    // Fees and sizes of each kind of transaction, printed at the end.
+    const measured: Record<string, string> = {};
+    const measure = (name: string, built: { fee: unknown; tx: unknown; exUnits?: unknown }) => {
+      measured[name] = `fee ${Number(built.fee) / 1e6} ada, ${String(built.tx).length / 2} bytes, ex ${JSON.stringify(built.exUnits, (_, v) => (typeof v === "bigint" ? Number(v) : v))}`;
     };
     const as = (wallet: MeshWallet) => new LaVuelta({ provider, network, wallet, deployment });
     const operator = as(backend.wallet);
@@ -111,10 +116,18 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     await deploy.submit();
     await confirmed(provider, deploy.txHash);
 
+    // Publish the raffle, tickets and entry_box scripts as reference scripts,
+    // so later transactions don't carry them.
+    const refs = await operator.deployReferenceScripts();
+    await refs.built.sign();
+    await refs.built.submit();
+    await confirmed(provider, refs.built.txHash);
+    deployment.refScripts = refs.refScripts;
+
     // Tickets for this week.
     const week = weekLabel();
     for (const [player, amount] of [
-      [alice, 30],
+      [alice, 60],
       [bob, 30],
     ] as const) {
       const issue = await operator.issueTickets({
@@ -147,30 +160,62 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     await opened.built.submit();
     await confirmed(provider, opened.built.txHash);
 
-    // Both players enter.
-    for (const [player, amount] of [
-      [alice, 30],
-      [bob, 20],
-    ] as const) {
+    // Alice enters 20 directly (single Enter).
+    {
       const raffle = await operator.raffle(opened.raffleId);
-      const enter = await as(player.wallet).enter({ raffle, player: player.key, amount });
+      const enter = await as(alice.wallet).enter({ raffle, player: alice.key, amount: 20 });
+      measure("enter (single)", enter);
       await enter.sign();
       await enter.submit();
       await confirmed(provider, enter.txHash);
     }
 
+    // Entry boxes: Alice puts 10 in a box, Bob 20 in one box and 5 in another.
     let raffle = await operator.raffle(opened.raffleId);
-    expect(raffle.total).toBe(50);
-    // Entries are kept sorted by player key.
+    const boxTxs: string[] = [];
+    for (const [player, amount] of [
+      [alice, 10],
+      [bob, 20],
+      [bob, 5],
+    ] as const) {
+      const box = await as(player.wallet).createEntryBox({ raffle, player: player.key, amount });
+      measure("create entry box", box);
+      await box.sign();
+      await box.submit();
+      await confirmed(provider, box.txHash);
+      boxTxs.push(box.txHash);
+    }
+
+    // Bob takes his 5-ticket box back.
+    let boxes = await poll(() => operator.entryBoxes(opened.raffleId), (b) => b.length === 3);
+    const bobsSmallBox = boxes.find((b) => b.player === bob.key && b.tickets === 5)!;
+    const reclaim = await as(bob.wallet).reclaimEntryBox(bobsSmallBox);
+    measure("reclaim entry box", reclaim);
+    await reclaim.sign();
+    await reclaim.submit();
+    await confirmed(provider, reclaim.txHash);
+
+    // The operator sweeps the two remaining boxes in one transaction.
+    boxes = await poll(() => operator.entryBoxes(opened.raffleId), (b) => b.length === 2);
+    raffle = await operator.raffle(opened.raffleId);
+    const swept = await operator.sweep({ raffle, boxes });
+    measure(`sweep (${swept.swept.length} boxes)`, swept.built);
+    expect(swept.swept).toHaveLength(2);
+    await swept.built.sign();
+    await swept.built.submit();
+    await confirmed(provider, swept.built.txHash);
+
+    raffle = await poll(() => operator.raffle(opened.raffleId), (r) => r.total === 50);
+    // Entries are kept sorted by player key, one per player.
     expect(raffle.entries).toEqual(
       [
         { player: alice.key, tickets: 30 },
         { player: bob.key, tickets: 20 },
       ].sort((a, b) => (a.player < b.player ? -1 : 1)),
     );
+    expect(await operator.entryBoxes(opened.raffleId)).toHaveLength(0);
 
     // The cap holds on-chain: Alice has 30 in, another 25 would make 55 > 50.
-    // Bob still holds 10 tickets; that entry is fine, so only Alice's fails.
     await expect(
       as(alice.wallet).enter({ raffle, player: alice.key, amount: 25 }),
     ).rejects.toThrow();
@@ -179,6 +224,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     await poll(async () => Date.now(), (t) => t > closeTime + 5_000, 120, 1000);
     raffle = await operator.raffle(opened.raffleId);
     const reveal = await as(sponsor.wallet).revealSponsor({ raffle, sponsorSecretHex });
+    measure("sponsor reveal", reveal);
     await reveal.sign();
     await reveal.submit();
     await confirmed(provider, reveal.txHash);
@@ -195,6 +241,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       secretHex,
       winnerAddress: (key) => addressOf[key]!,
     });
+    measure("draw", drawn.built);
     await drawn.built.sign();
     await drawn.built.submit();
     await confirmed(provider, drawn.built.txHash);
@@ -210,5 +257,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     expect(lovelace).toBeGreaterThanOrEqual(50_000_000n);
     // The raffle is settled: its state UTxO is gone.
     expect((await operator.raffles()).find((r) => r.raffleId === opened.raffleId)).toBeUndefined();
+    measure("open (with prize lock)", opened.built);
+    console.log("[la-vuelta] measured on the devnet (reference scripts):\n" + Object.entries(measured).map(([k, v]) => `  ${k}: ${v}`).join("\n"));
   }, 600_000);
 });

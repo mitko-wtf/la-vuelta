@@ -11,6 +11,9 @@ import {
   mConStr0,
   mConStr1,
   mConStr2,
+  mConStr3,
+  NativeScript,
+  serializeNativeScript,
   mint,
   NetworkInput,
   output,
@@ -105,7 +108,24 @@ export type Deployment = {
   admin: string;
   /** Minimum delay (ms) between a settings proposal and its apply. */
   applyDelay: number;
+  /**
+   * Where the scripts are published as reference scripts
+   * (`deployReferenceScripts`). Builders use them when present, so
+   * transactions don't carry the scripts inline; otherwise they attach them.
+   */
+  refScripts?: Partial<Record<RefScriptName, { txHash: string; outputIndex: number }>>;
 };
+
+export type RefScriptName = "raffle" | "tickets" | "entryBox";
+
+/** An entry box (spec §4.2b): a player's tickets waiting to be swept in. */
+export type EntryBoxUtxo = { player: string; raffleId: string; tickets: number; utxo: UTxO };
+
+/**
+ * A native script that can never be satisfied (valid only before slot 0), so
+ * reference scripts parked at its address can never be spent or removed.
+ */
+export const UNSPENDABLE: NativeScript = { type: "before", slot: "0" };
 
 export type Scripts = {
   settings: PlutusScript;
@@ -224,6 +244,13 @@ const closeThreadRedeemer = () => mConStr1([]);
 const revealRedeemer = (sponsorSecretHex: string) => mConStr2([sponsorSecretHex]);
 const drawRedeemer = (secretHex: string) => mConStr0([secretHex]);
 const voidRedeemer = () => mConStr1([]);
+const enterBatchRedeemer = () => mConStr3([]);
+const reclaimRedeemer = () => mConStr0([]);
+const sweepRedeemer = () => mConStr1([]);
+
+export function entryBoxDatumToData(player: string, raffleId: string): Data {
+  return mConStr0([player, raffleId]);
+}
 
 // Decoding the JSON form Mesh's deserializeDatum returns.
 type J = any;
@@ -442,6 +469,48 @@ export class LaVuelta {
     return this.builder.build(parts, { payer: this.wallet });
   }
 
+  private refUtxos = new Map<RefScriptName, UTxO>();
+
+  /** The reference-script UTxO for `name`, if the deployment has one. */
+  private async refUtxo(name: RefScriptName): Promise<UTxO | undefined> {
+    const at = this.deployment.refScripts?.[name];
+    if (!at) return undefined;
+    const cached = this.refUtxos.get(name);
+    if (cached) return cached;
+    const found = (await this.provider.fetchUTxOs(at.txHash)).find((u) => u.input.outputIndex === at.outputIndex);
+    if (!found) throw new Error(`Reference script for ${name} not found at ${at.txHash}#${at.outputIndex}`);
+    this.refUtxos.set(name, found);
+    return found;
+  }
+
+  /** The script to witness with: the reference script if published, else inline. */
+  private async scriptFor(name: RefScriptName) {
+    const inline = name === "raffle" ? this.scripts.raffle : name === "tickets" ? this.scripts.tickets : this.scripts.entryBox;
+    const ref = await this.refUtxo(name);
+    return ref ? { reference: ref, version: LANGUAGE_VERSION } : inline;
+  }
+
+  /**
+   * Publish the raffle, tickets and entry_box scripts as reference scripts at
+   * an address nobody can spend from (`UNSPENDABLE`). Put the returned
+   * `refScripts` into the `Deployment` so builders stop attaching them.
+   */
+  async deployReferenceScripts(): Promise<{ built: BuiltTx; refScripts: NonNullable<Deployment["refScripts"]> }> {
+    const address = serializeNativeScript(UNSPENDABLE, undefined, this.networkId).address;
+    const names: RefScriptName[] = ["raffle", "tickets", "entryBox"];
+    const built = await this.build(
+      names.map((name) => {
+        const script = name === "raffle" ? this.scripts.raffle : name === "tickets" ? this.scripts.tickets : this.scripts.entryBox;
+        // Min ada for an output carrying the script (coins per UTxO byte 4310).
+        const lovelace = 4310n * BigInt(300 + script.code.length / 2);
+        return output({ address, value: { lovelace }, scriptRef: script });
+      }),
+    );
+    const refScripts: NonNullable<Deployment["refScripts"]> = {};
+    names.forEach((name, outputIndex) => (refScripts[name] = { txHash: built.txHash, outputIndex }));
+    return { built, refScripts };
+  }
+
   /** The ticket asset unit for a week. */
   ticketUnit(week: string): string {
     return this.scripts.ticketPolicy + stringToHex(week);
@@ -455,6 +524,36 @@ export class LaVuelta {
     const found = utxos.find((u) => u.output.amount.some((a) => a.unit === unit));
     if (!found) throw new Error("Settings UTxO not found: has this deployment been launched?");
     return found;
+  }
+
+  /** The current protocol config, read from the settings UTxO. */
+  async config(): Promise<Config> {
+    const settings = await this.settingsUtxo();
+    const j = deserializeDatum<J>(settings.output.plutusData!);
+    const c = j.fields[0].fields[0].fields;
+    return { ticketIssuer: bytes(c[0]), operator: bytes(c[1]), maxTicketsPerPlayer: int(c[2]) };
+  }
+
+  /** Entry boxes waiting for a raffle (well-formed ones only). */
+  async entryBoxes(raffleId: string): Promise<EntryBoxUtxo[]> {
+    const utxos = await this.provider.fetchAddressUTxOs(this.scripts.entryBoxAddress);
+    const boxes: EntryBoxUtxo[] = [];
+    for (const utxo of utxos) {
+      if (!utxo.output.plutusData) continue;
+      try {
+        const j = deserializeDatum<J>(utxo.output.plutusData);
+        if (Number(j.constructor) !== 0 || j.fields.length !== 2) continue;
+        const player = bytes(j.fields[0]);
+        const id = bytes(j.fields[1]);
+        if (id !== raffleId) continue;
+        const tokens = utxo.output.amount.filter((a) => a.unit !== "lovelace");
+        if (tokens.length !== 1 || !tokens[0]!.unit.startsWith(this.scripts.ticketPolicy)) continue;
+        boxes.push({ player, raffleId: id, tickets: Number(tokens[0]!.quantity), utxo: withConsistentDatum(utxo) });
+      } catch {
+        // not an entry box datum
+      }
+    }
+    return boxes;
   }
 
   async raffles(): Promise<Raffle[]> {
@@ -547,7 +646,7 @@ export class LaVuelta {
     return this.build([
       referenceInput({ utxo: settings }),
       mint.plutus({
-        script: this.scripts.tickets,
+        script: await this.scriptFor("tickets"),
         redeemer: { data: issueRedeemer() },
         assets: { [weekHex]: BigInt(params.amount) },
       }),
@@ -572,7 +671,7 @@ export class LaVuelta {
     return this.build([
       referenceInput({ utxo: settings }),
       mint.plutus({
-        script: this.scripts.tickets,
+        script: await this.scriptFor("tickets"),
         redeemer: { data: issueRedeemer() },
         assets: { [weekHex]: BigInt(total) },
       }),
@@ -656,7 +755,7 @@ export class LaVuelta {
       referenceInput({ utxo: settings }),
       spend.pubKey({ utxo: seed }),
       mint.plutus({
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: openRedeemer(seed.input) },
         assets: { [raffleId]: 1n },
       }),
@@ -669,6 +768,110 @@ export class LaVuelta {
       guard.pubKey({ keyHash: params.sponsor }),
     ]);
     return { built, raffleId, prize };
+  }
+
+  /**
+   * Put `amount` tickets of the raffle's week in an entry box for `player`
+   * (spec §4.2b). A plain payment from the wallet: no script runs, so it is
+   * cheap and never contends for the raffle state. The box's min ada goes to
+   * whoever sweeps it.
+   */
+  async createEntryBox(params: { raffle: RaffleState; player: string; amount: number }): Promise<BuiltTx> {
+    return this.createEntryBoxes({ raffle: params.raffle, boxes: [{ player: params.player, amount: params.amount }] });
+  }
+
+  /**
+   * Several entry boxes in one payment, e.g. the backend boxing tickets for
+   * many players at once. Each box names its player; no signature of the
+   * player is needed, since a box only gives tickets to the named player.
+   */
+  async createEntryBoxes(params: { raffle: RaffleState; boxes: { player: string; amount: number }[] }): Promise<BuiltTx> {
+    const { raffle } = params;
+    if (params.boxes.length === 0 || params.boxes.some((b) => b.amount <= 0)) throw new Error("Put at least one ticket in each box");
+    return this.build(
+      params.boxes.map((b) =>
+        output({
+          address: this.scripts.entryBoxAddress,
+          value: { lovelace: 1_500_000n, [this.ticketUnit(raffle.week)]: BigInt(b.amount) },
+          datum: { type: "inline", data: entryBoxDatumToData(b.player, raffle.raffleId) },
+        }),
+      ),
+    );
+  }
+
+  /** Take an entry box back. Signed by its player (the wallet). */
+  async reclaimEntryBox(box: EntryBoxUtxo): Promise<BuiltTx> {
+    return this.build([
+      spend.plutus({
+        utxo: box.utxo,
+        script: await this.scriptFor("entryBox"),
+        redeemer: { data: reclaimRedeemer() },
+      }),
+      guard.pubKey({ keyHash: box.player }),
+    ]);
+  }
+
+  /**
+   * Sweep entry boxes into a raffle in one transaction (`EnterBatch`).
+   * Boxes that would break a rule (wrong week, the operator's, over the cap)
+   * are left out. Anyone can build this; normally the operator does, and keeps
+   * the boxes' ada. Returns the boxes it swept.
+   */
+  async sweep(params: { raffle: Raffle; boxes: EntryBoxUtxo[]; now?: number }): Promise<{ built: BuiltTx; swept: EntryBoxUtxo[] }> {
+    const { raffle } = params;
+    const now = params.now ?? Date.now();
+    const config = await this.config();
+    const unit = this.ticketUnit(raffle.week);
+    let entries = raffle.entries;
+    const swept: EntryBoxUtxo[] = [];
+    for (const box of params.boxes) {
+      if (box.raffleId !== raffle.raffleId || box.player === config.operator) continue;
+      const units = box.utxo.output.amount.filter((a) => a.unit !== "lovelace");
+      if (units.length !== 1 || units[0]!.unit !== unit || box.tickets <= 0) continue;
+      const next = addEntries(entries, [{ player: box.player, tickets: box.tickets }]);
+      if ((next.find((e) => e.player === box.player)?.tickets ?? 0) > config.maxTicketsPerPlayer) continue;
+      entries = next;
+      swept.push(box);
+    }
+    if (swept.length === 0) throw new Error("No entry boxes to sweep");
+    const added = swept.reduce((n, b) => n + b.tickets, 0);
+    const state: RaffleState = { ...raffle, entries, total: raffle.total + added };
+    const until = Math.min(now + 10 * 60 * 1000, raffle.closeTime - 60 * 1000);
+    if (until <= now) throw new Error("This raffle is closed for entries");
+    const settings = await this.settingsUtxo();
+    const raffleScript = await this.scriptFor("raffle");
+    const boxScript = await this.scriptFor("entryBox");
+    return {
+      swept,
+      built: await this.build([
+        // The state output first: entry boxes look for it in the outputs.
+        output({
+          address: this.scripts.raffleAddress,
+          value: this.stateValue(raffle, state.entries.length),
+          datum: { type: "inline", data: raffleDatumToData(state) },
+        }),
+        referenceInput({ utxo: settings }),
+        spend.plutus({ utxo: raffle.utxo, script: raffleScript, redeemer: { data: enterBatchRedeemer() } }),
+        ...swept.map((box) => spend.plutus({ utxo: box.utxo, script: boxScript, redeemer: { data: sweepRedeemer() } })),
+        mint.plutus({
+          script: await this.scriptFor("tickets"),
+          redeemer: { data: burnRedeemer() },
+          assets: { [stringToHex(raffle.week)]: -BigInt(added) },
+        }),
+        validity({ until: slotStart(this.builder, until) }),
+      ]),
+    };
+  }
+
+  /** The state's value after an entry: same tokens, ada topped up for the bigger datum. */
+  private stateValue(raffle: Raffle, players: number): Record<string, bigint> {
+    const current = raffle.utxo.output.amount;
+    const lovelaceNow = BigInt(current.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+    const lovelaceMin = 4310n * BigInt(700 + 60 * players);
+    return {
+      ...Object.fromEntries(current.filter((a) => a.unit !== "lovelace").map((a) => [a.unit, BigInt(a.quantity)])),
+      lovelace: lovelaceNow > lovelaceMin ? lovelaceNow : lovelaceMin,
+    };
   }
 
   /** Enter `amount` tickets into a raffle. Signed by the player (the wallet). */
@@ -695,11 +898,11 @@ export class LaVuelta {
       referenceInput({ utxo: settings }),
       spend.plutus({
         utxo: raffle.utxo,
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: enterRedeemer(player, amount) },
       }),
       mint.plutus({
-        script: this.scripts.tickets,
+        script: await this.scriptFor("tickets"),
         redeemer: { data: burnRedeemer() },
         assets: { [stringToHex(raffle.week)]: -BigInt(amount) },
       }),
@@ -732,7 +935,7 @@ export class LaVuelta {
     return this.build([
       spend.plutus({
         utxo: raffle.utxo,
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: revealRedeemer(sponsorSecretHex) },
       }),
       output({
@@ -776,20 +979,22 @@ export class LaVuelta {
     const built = await this.build([
       spend.plutus({
         utxo: raffle.utxo,
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: settleRedeemer() },
       }),
       ...claimParts({
         vestingUtxo: prizeUtxo,
         datum: raffle.prize,
         validFrom: slotStart(this.builder, now - 1000),
-        authorizer: {
-          scriptCbor: this.scripts.raffle.code,
-          redeemer: drawRedeemer(secretHex),
-        },
+        authorizer: await (async () => {
+          const ref = await this.refUtxo("raffle");
+          return ref
+            ? { reference: ref, redeemer: drawRedeemer(secretHex) }
+            : { scriptCbor: this.scripts.raffle.code, redeemer: drawRedeemer(secretHex) };
+        })(),
       }),
       mint.plutus({
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: closeThreadRedeemer() },
         assets: { [raffle.raffleId]: -1n },
       }),
@@ -809,16 +1014,16 @@ export class LaVuelta {
       referenceInput({ utxo: settings }),
       spend.plutus({
         utxo: params.raffle.utxo,
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: settleRedeemer() },
       }),
       withdrawal.plutus({
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: voidRedeemer() },
         amount: 0n,
       }),
       mint.plutus({
-        script: this.scripts.raffle,
+        script: await this.scriptFor("raffle"),
         redeemer: { data: closeThreadRedeemer() },
         assets: { [params.raffle.raffleId]: -1n },
       }),
