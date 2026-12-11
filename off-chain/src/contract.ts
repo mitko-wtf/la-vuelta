@@ -437,6 +437,17 @@ export function deriveScripts(
   };
 }
 
+/**
+ * Lower bound for transactions that must be entirely after close (reveal,
+ * draw, void). Block producers check the bound against the chain tip, which
+ * runs a few blocks behind wall-clock time, so a bound at "now" is often
+ * refused as not valid yet. Start 90 s in the past, but never at or before
+ * close (the validators require the whole range after `close_time`).
+ */
+export function afterClose(now: number, closeTime: number): number {
+  return Math.max(closeTime + 1000, now - 90_000);
+}
+
 // ------------------------------------------------------------ contract
 
 export type LaVueltaInput = {
@@ -957,7 +968,7 @@ export class LaVuelta {
         datum: { type: "inline", data: raffleDatumToData(next) },
       }),
       guard.pubKey({ keyHash: raffle.prize.locker.hash }),
-      validity({ from: slotStart(this.builder, now - 1000), until: slotStart(this.builder, until) }),
+      validity({ from: slotStart(this.builder, afterClose(now, raffle.closeTime)), until: slotStart(this.builder, until) }),
     ]);
   }
 
@@ -998,7 +1009,7 @@ export class LaVuelta {
       ...claimParts({
         vestingUtxo: prizeUtxo,
         datum: raffle.prize,
-        validFrom: slotStart(this.builder, now - 1000),
+        validFrom: slotStart(this.builder, afterClose(now, raffle.closeTime)),
         authorizer: await (async () => {
           const ref = await this.refUtxo("raffle");
           return ref
@@ -1041,7 +1052,14 @@ export class LaVuelta {
         assets: { [params.raffle.raffleId]: -1n },
       }),
       guard.pubKey({ keyHash: params.operator }),
-      validity({ from: slotStart(this.builder, now - 1000) }),
+      // Void needs the range after close (no entries) or after the reveal
+      // deadline (entries but no draw).
+      validity({
+        from: slotStart(
+          this.builder,
+          afterClose(now, params.raffle.total === 0 ? params.raffle.closeTime : params.raffle.revealDeadline),
+        ),
+      }),
     ]);
   }
 }
