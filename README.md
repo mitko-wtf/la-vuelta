@@ -40,7 +40,7 @@ Work in progress during the hackathon (10 to 13 December 2026).
 | Validators (tickets, raffle; settings and vesting from ContractsLibrary) | Done, deployed |
 | Tests for our validators | Done (161 Aiken tests incl. attack cases + devnet end-to-end week); see SECURITY.md |
 | Frontend (`just frontend`) | Done: player app, merchant dashboard, landing ES/EN |
-| Pitch (PDF) | To do |
+| Pitch (PDF) | [`pitch/la-vuelta-pitch.pdf`](pitch/la-vuelta-pitch.pdf) (pilot numbers added after 12 Dec) |
 
 ## Run it
 
