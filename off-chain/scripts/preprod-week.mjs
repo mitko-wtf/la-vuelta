@@ -41,9 +41,11 @@ async function ticketsHeld(address) {
   }
 }
 
-// 1. Open a raffle closing in `minutes`.
-const opened = await api("/api/admin/open", { label: "Prueba de punta a punta", minutes, ada: 20 });
-log("raffle opened", opened.raffleId.slice(0, 12), "tx", opened.txHash, "closes", new Date(opened.closeTime).toISOString());
+// 1. Open a raffle closing in `minutes` (or reuse RAFFLE_ID).
+const opened = process.env.RAFFLE_ID
+  ? { raffleId: process.env.RAFFLE_ID }
+  : await api("/api/admin/open", { label: "Prueba de punta a punta", minutes, ada: 20 });
+log("raffle", opened.raffleId.slice(0, 12), opened.txHash ? `opened tx ${opened.txHash}` : "(reused)");
 
 // 2. Two new players scan shops.
 const players = [await newPlayer("Ana"), await newPlayer("Beto")];
@@ -69,10 +71,21 @@ for (;;) {
 for (const p of players) {
   const lv = new LaVuelta({ provider, network: "preprod", networkId: 0, wallet: p.wallet, deployment: config.deployment });
   const amount = await ticketsHeld(p.address);
-  const built = await lv.createEntryBox({ raffle, player: p.key, amount });
-  await built.sign();
-  await built.submit();
-  log(p.name, "entry box with", amount, "tickets, tx", built.txHash);
+  // A fresh wallet may answer from a cached empty UTxO list for a few
+  // seconds after its first read; retry briefly.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const built = await lv.createEntryBox({ raffle, player: p.key, amount });
+      await built.sign();
+      await built.submit();
+      log(p.name, "entry box with", amount, "tickets, tx", built.txHash);
+      break;
+    } catch (e) {
+      if (attempt >= 6) throw e;
+      log(p.name, "wallet not ready, retrying", attempt);
+      await wait(12_000);
+    }
+  }
 }
 
 // 4. Wait for the server's sweep.

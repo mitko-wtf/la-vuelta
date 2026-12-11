@@ -38,8 +38,8 @@ Work in progress during the hackathon (10 to 13 December 2026).
 | cardano-init scaffold | Done (first commit) |
 | Target network | Cardano preprod (deployed) |
 | Validators (tickets, raffle; settings and vesting from ContractsLibrary) | Done, deployed |
-| Tests for our validators | Done (62 Aiken tests + devnet end-to-end week) |
-| Frontend (`just frontend`) | To do |
+| Tests for our validators | Done (161 Aiken tests incl. attack cases + devnet end-to-end week); see SECURITY.md |
+| Frontend (`just frontend`) | Done: player app, merchant dashboard, landing ES/EN |
 | Pitch (PDF) | To do |
 
 ## Run it
@@ -77,11 +77,15 @@ Deployed 11 December 2026. Deployment identifiers are in [`off-chain/deployments
 | Settings (`settings_typed`) | ContractsLibrary, used as is | `f94a8a2502454e3e7d242a85aa0c8fbc8cb684ee5ef73a87ed041ee3` | `addr_test1wru54z39qfz5u0nays4gt2sv377ged5yae00ww58a5zpacc9lz8rt` |
 | Prize lock (linear vesting) | ContractsLibrary, used as is | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` | vesting script address |
 | Tickets (minting policy) | ours | `a411ed44339795b0cb684816d45300d97594f677375d25c132c1e54b` | n/a |
-| Raffle (mint, spend, withdraw-0, publish) | ours | `2915400a4e937782a9ba28199d40aa63baf06348fdd0d4ae2b50a286` | `addr_test1wq532sq2f6fh0q4fhg5pn82q4f3m4urrfr7ap49w9dg29psrfy5nv` |
+| Raffle (mint, spend, withdraw-0, publish) | ours | `5e133b06320eb3d6ae6965d0bede714b5b51909fb65101db84b8e8a2` | `addr_test1wp0pxwcxxg8t844wd9jap0k7w994k5vsn7m9zqwmsjuw3gsd49gmj` |
+| Entry box (batched entries) | ours | `57f41e4a54a78a9cf6e88b3d117cc37dca07ca8ec8b938182cbfd960` | `addr_test1wptlg8j22jnc488kaz9n6ytucd7u5p723mytjwqc9jlajcqz2nhpn` |
+
+Raffle, tickets and entry box are also published as reference scripts at an unspendable address (tx [`cced47b1…36dc`](https://preprod.cexplorer.io/tx/cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc)), so transactions don't carry them inline.
 
 On-chain activity so far:
-- Deploy (settings launch + raffle withdraw-0 registration): [`8d97ec59…a96e50`](https://preprod.cexplorer.io/tx/8d97ec593d4e9bda6f0b2f1bed0db6afbafd4c203c09de693803144595a96e50)
-- First raffle "Picada y vermut para 4", 100 tADA prize, closes Thursday 17 December 21:00 (Buenos Aires): [`bfeaf2e0…68b12d`](https://preprod.cexplorer.io/tx/bfeaf2e08b4276968847e7f77fe0e6fd9a83311e48204427a75db0ab8268b12d)
+- Raffle v3 registration (sponsor reveal, entry boxes, security fixes): [`f3012418…2c48a4`](https://preprod.cexplorer.io/tx/f3012418547d7995d5e6c9bd5f973320ce749785b21905496aa141d3072c48a4)
+- Deploy (settings launch + first raffle version registration): [`8d97ec59…a96e50`](https://preprod.cexplorer.io/tx/8d97ec593d4e9bda6f0b2f1bed0db6afbafd4c203c09de693803144595a96e50)
+- First raffle (superseded raffle version; its prize returns to the sponsor after recovery): "Picada y vermut para 4": [`bfeaf2e0…68b12d`](https://preprod.cexplorer.io/tx/bfeaf2e08b4276968847e7f77fe0e6fd9a83311e48204427a75db0ab8268b12d)
 
 ---
 
