@@ -1,50 +1,79 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  getBundledValidators,
-  GiftCardContract,
+  commitmentOf,
+  deriveScripts,
   hasBundledBlueprint,
+  oddsOf,
+  serialiseEntries,
+  weekLabel,
+  winnerOf,
 } from "./contract.js";
 
-// The blueprint is bundled before tests run (the npm "pretest" hook calls
-// scripts/bundle-blueprint.mjs), so these run only once the on-chain component
-// has been built. They need no wallet or network — script parameterisation and
-// address derivation are pure.
-const bundled = hasBundledBlueprint();
+const alice = "a11ce0000000000000000000000000000000000000000000000000e4";
+const bob = "b0b000000000000000000000000000000000000000000000000000e5";
 
-// A throwaway seed UTxO — script derivation is pure, so any well-formed
-// reference works for an offline test.
-const SEED_UTXO = {
-  txHash: "0000000000000000000000000000000000000000000000000000000000000000",
-  outputIndex: 0,
-};
-
-describe("GiftCard off-chain", () => {
-  it.runIf(bundled)("bundles both validators from the blueprint", () => {
-    const { giftCard, redeem } = getBundledValidators();
-    expect(giftCard.length).toBeGreaterThan(0);
-    expect(redeem.length).toBeGreaterThan(0);
+describe("draw helpers", () => {
+  it("serialises entries exactly as Plutus serialiseData does", () => {
+    // The same bytes are asserted on-chain in on-chain/lib/la_vuelta/draw.ak
+    // (`entries_serialise_like_off_chain`), so the off-chain winner matches.
+    expect(
+      serialiseEntries([
+        { player: alice, tickets: 30 },
+        { player: bob, tickets: 20 },
+      ]),
+    ).toBe("a2581c" + alice + "181e581c" + bob + "14");
   });
 
-  it.runIf(bundled)(
-    "derives a policy id and redeem address from the bundled blueprint",
-    () => {
-      // No validators passed — the contract uses the bundled blueprint.
-      const contract = new GiftCardContract({
-        // Pure derivation does not touch these; cast for the offline test.
-        provider: undefined as never,
-        wallet: undefined as never,
-        network: "preview",
-      });
+  it("always picks an entrant, with odds proportional to tickets", () => {
+    const entries = [
+      { player: alice, tickets: 30 },
+      { player: bob, tickets: 10 },
+    ];
+    let aliceWins = 0;
+    for (let i = 0; i < 2000; i++) {
+      const w = winnerOf(i.toString(16).padStart(8, "0"), entries, 40);
+      expect([alice, bob]).toContain(w);
+      if (w === alice) aliceWins++;
+    }
+    // 75% expected; allow generous slack for a hash-based sample.
+    expect(aliceWins / 2000).toBeGreaterThan(0.7);
+    expect(aliceWins / 2000).toBeLessThan(0.8);
+  });
 
-      const scripts = contract.getScripts("hello world", SEED_UTXO);
+  it("commits with blake2b-256", () => {
+    expect(commitmentOf("")).toHaveLength(64);
+  });
 
-      // Policy id is a 28-byte blake2b-224 hash → 56 hex chars.
-      expect(scripts.policyId).toMatch(/^[0-9a-f]{56}$/);
-      // Preview/preprod script addresses are bech32 with the `addr_test` HRP.
-      expect(scripts.redeemAddress.startsWith("addr_test")).toBe(true);
-      // The asset unit is policy id + hex token name ("hello world").
-      expect(scripts.unit).toBe(scripts.policyId + "68656c6c6f20776f726c64");
-    },
-  );
+  it("reports odds", () => {
+    const raffle = {
+      entries: [
+        { player: alice, tickets: 30 },
+        { player: bob, tickets: 20 },
+      ],
+      total: 50,
+    } as any;
+    expect(oddsOf(raffle, alice)).toBeCloseTo(0.6);
+    expect(oddsOf(raffle, "00")).toBe(0);
+  });
+
+  it("labels ISO weeks", () => {
+    expect(weekLabel(new Date("2026-12-10T12:00:00Z"))).toBe("2026-W50");
+    expect(weekLabel(new Date("2027-01-01T12:00:00Z"))).toBe("2026-W53");
+  });
+});
+
+describe.skipIf(!hasBundledBlueprint())("scripts", () => {
+  it("derives test-network addresses for a deployment", () => {
+    const scripts = deriveScripts({
+      settingsSeed: { txHash: "11".repeat(32), outputIndex: 0 },
+      admin: alice,
+      applyDelay: 60_000,
+    });
+    expect(scripts.raffleAddress).toMatch(/^addr_test1/);
+    expect(scripts.settingsAddress).toMatch(/^addr_test1/);
+    expect(scripts.raffleRewardAddress).toMatch(/^stake_test1/);
+    // The prize lock is ContractsLibrary's linear vesting, unchanged.
+    expect(scripts.vestingHash).toBe("22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1");
+  });
 });

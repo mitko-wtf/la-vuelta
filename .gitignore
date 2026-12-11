@@ -31,3 +31,6 @@ devnet/yaci-cli.history
 # Generated blueprints (rebuilt by just build)
 blueprint/plutus.json
 on-chain/plutus.json
+
+# Raffle secrets (never commit)
+.secrets/

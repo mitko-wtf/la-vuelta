@@ -1,301 +1,664 @@
 import {
   applyParamsToScript,
-  builtinByteString,
-  BuiltinByteString,
   BuiltTx,
+  certificate,
+  Data,
   deserializeDatum,
-  Integer,
+  guard,
   IFetcher,
   ISubmitter,
-  List,
   mConStr0,
   mConStr1,
   mint,
   NetworkInput,
   output,
-  outputReference,
+  PartEntry,
+  PlutusScript,
+  referenceInput,
   resolveScriptHash,
+  serializePlutusScript,
   spend,
   stringToHex,
+  toMeshUtxo,
   TxBuilder,
   TxWallet,
   UTxO,
+  validity,
+  withdrawal,
 } from "@meshsdk/core";
+import { scriptHashToRewardAddress } from "@meshsdk/core-cst";
+import {
+  claimParts,
+  type Credential,
+  lockParts,
+  nftNameFromRef,
+  SETTINGS_TOKEN_NAME,
+  settingsDatumToData,
+  settingsTypedScript,
+  launchParts,
+  slotStart,
+  vestingDatumToData,
+  vestingScript,
+  type VestingDatum,
+} from "@contracts-library/meshjs";
+import { blake2b } from "@noble/hashes/blake2b";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 
-// Core, framework-agnostic bindings for the GiftCard contract. This module has
-// no Node-only dependencies (no `fs`), so it is safe to import in a browser
-// frontend as well as a backend. The on-chain blueprint is bundled in at build
-// time from ../blueprint/plutus.json (see scripts/bundle-blueprint.mjs), so the
-// contract always knows its validators — consumers never supply them.
+// Off-chain bindings for La Vuelta (see spec/la-vuelta.md). Framework-agnostic:
+// no Node-only imports, so a browser frontend can use it too. Settings and the
+// prize lock reuse ContractsLibrary (@contracts-library/meshjs) unchanged; the
+// tickets policy and the raffle validator are ours.
 
-/** Plutus language version the on-chain validators are compiled to. */
 export const LANGUAGE_VERSION = "V3" as const;
 
-/**
- * Shape of the CIP-57 blueprint produced by the on-chain `aiken build`. Only
- * the fields this library reads are named; the index signatures tolerate the
- * many other fields a real plutus.json carries (preamble, redeemer, datum, …).
- */
 export type Blueprint = {
   validators: { title: string; compiledCode: string; [key: string]: unknown }[];
   [key: string]: unknown;
 };
 
-/** The two compiled validators the GiftCard flow needs. */
-export type GiftCardValidators = {
-  /** Compiled code of the `gift_card` minting policy. */
-  giftCard: string;
-  /** Compiled code of the `redeem` spending validator. */
-  redeem: string;
-};
+export { bundledBlueprint };
 
-/** A reference to the seed UTxO that parameterises a gift card. */
-export type SeedUtxo = {
-  txHash: string;
-  outputIndex: number;
-};
-
-/**
- * The parameterised scripts and derived identifiers for a single gift card.
- * Useful on a frontend to display the policy id / script address without
- * building a transaction.
- */
-export type GiftCardScripts = {
-  giftCardScript: string;
-  policyId: string;
-  redeemScript: string;
-  redeemAddress: string;
-  /** The full asset unit (policy id + hex token name) of the gift-card token. */
-  unit: string;
-};
-
-// Aiken prefixes validator titles with their module name, e.g.
-// "giftcard.gift_card.mint". We match on the "<validator>.<purpose>" suffix so
-// the lookup is independent of the module (file) name.
 export function findValidator(blueprint: Blueprint, suffix: string): string {
   const validator = blueprint.validators.find(
     (v) => v.title === suffix || v.title.endsWith(`.${suffix}`),
   );
   if (!validator) {
     const known = blueprint.validators.map((v) => v.title).join(", ");
-    throw new Error(
-      `Validator "${suffix}" not found in blueprint. Available: ${known}`,
-    );
+    throw new Error(`Validator "${suffix}" not found in blueprint. Available: ${known}`);
   }
   return validator.compiledCode;
 }
 
-/** Pull the gift_card (mint) and redeem (spend) validators out of a blueprint. */
-export function getGiftCardValidators(blueprint: Blueprint): GiftCardValidators {
-  return {
-    giftCard: findValidator(blueprint, "gift_card.mint"),
-    redeem: findValidator(blueprint, "redeem.spend"),
-  };
-}
-
-/** The blueprint inlined at build time, or null if none was bundled. */
-export { bundledBlueprint };
-
-/** Whether a blueprint was bundled into this build. */
 export function hasBundledBlueprint(): boolean {
   return bundledBlueprint !== null;
 }
 
-/**
- * The GiftCard validators bundled at build time. Throws if none was bundled —
- * build the on-chain component and run the off-chain `just build`, or pass
- * `validators` to the contract explicitly.
- */
-export function getBundledValidators(): GiftCardValidators {
+function bundled(): Blueprint {
   if (bundledBlueprint === null) {
     throw new Error(
-      "No blueprint was bundled into this build. Build the on-chain component " +
-        "(its `just build` writes ../blueprint/plutus.json), then run the " +
-        "off-chain `just build`; or pass `validators` to GiftCardContract.",
+      "No blueprint was bundled into this build. Run the on-chain `just build` " +
+        "(it writes ../blueprint/plutus.json), then the off-chain `just build`.",
     );
   }
-  return getGiftCardValidators(bundledBlueprint);
+  return bundledBlueprint;
 }
 
-/**
- * Where the contract reads the chain and sends transactions. Every Mesh
- * provider (BlockfrostProvider, YaciProvider, ...) is both.
- */
-export type GiftCardProvider = IFetcher & ISubmitter;
+// ----------------------------------------------------------------- types
 
-/**
- * The lovelace and assets to lock in a gift card, by unit (policy id + hex
- * asset name); amounts are bigint, e.g. `{ lovelace: 5_000_000n }`.
- */
-export type GiftValue = { lovelace?: bigint } & Record<string, bigint>;
-
-export type GiftCardContractInput = {
-  /**
-   * Reads chain state (UTxOs, protocol parameters, cost models) and submits.
-   * Give a MeshWallet the same provider object: its UTxO reads are cached for
-   * 10 s, and a submit through this provider clears that cache.
-   */
-  provider: GiftCardProvider;
-  /**
-   * The network transactions are built for: "preview", "preprod", "mainnet",
-   * or a devnet's `customNetwork(...)`. Every address is checked against it.
-   */
-  network: NetworkInput;
-  /**
-   * The wallet that pays, gets the change, and signs: a MeshWallet (backend)
-   * or a CIP-30 wallet API (frontend).
-   */
-  wallet: TxWallet;
+/** Protocol configuration held in the settings UTxO (spec §3.1). */
+export type Config = {
+  ticketIssuer: string;
+  operator: string;
+  maxTicketsPerPlayer: number;
 };
 
-export class GiftCardContract {
-  private readonly provider: GiftCardProvider;
-  private readonly wallet: TxWallet;
-  private readonly builder: TxBuilder;
-  private readonly giftCardCompiledCode: string;
-  private readonly redeemCompiledCode: string;
+/**
+ * What identifies one La Vuelta deployment: the seed UTxO the settings launch
+ * spends (it makes the settings NFT unique) and the settings admin key, which
+ * is both the proposer and the applier. Everything else is derived from it.
+ */
+export type Deployment = {
+  settingsSeed: { txHash: string; outputIndex: number };
+  admin: string;
+  /** Minimum delay (ms) between a settings proposal and its apply. */
+  applyDelay: number;
+};
 
-  constructor(input: GiftCardContractInput) {
-    this.provider = input.provider;
-    this.wallet = input.wallet;
-    // One builder builds every transaction. It reads protocol parameters and
-    // cost models from the provider, and works out the scripts' execution
-    // units with Mesh's local evaluator: no provider evaluation endpoint needed.
-    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
-    const validators = getBundledValidators();
-    this.giftCardCompiledCode = validators.giftCard;
-    this.redeemCompiledCode = validators.redeem;
-  }
+export type Scripts = {
+  settings: PlutusScript;
+  settingsPolicy: string;
+  settingsAddress: string;
+  tickets: PlutusScript;
+  ticketPolicy: string;
+  raffle: PlutusScript;
+  raffleHash: string;
+  raffleAddress: string;
+  raffleRewardAddress: string;
+  vestingHash: string;
+};
 
-  /** Apply the (token name, seed UTxO) parameters to the one-shot mint policy. */
-  private giftCardCbor(
-    tokenNameHex: string,
-    utxoTxHash: string,
-    utxoTxId: number,
-  ): string {
-    return applyParamsToScript(
-      this.giftCardCompiledCode,
-      [builtinByteString(tokenNameHex), outputReference(utxoTxHash, utxoTxId)],
-      "JSON",
-    );
-  }
+export type Entry = { player: string; tickets: number };
 
-  /** Apply the (token name, policy id) parameters to the redeem spend script. */
-  private redeemCbor(tokenNameHex: string, policyId: string): string {
-    return applyParamsToScript(this.redeemCompiledCode, [tokenNameHex, policyId]);
-  }
+export type RaffleState = {
+  raffleId: string;
+  label: string;
+  /** Week label as text, e.g. "2026-W50". */
+  week: string;
+  closeTime: number;
+  revealDeadline: number;
+  commitment: string;
+  prize: VestingDatum;
+  entries: Entry[];
+  total: number;
+};
 
-  /**
-   * Derive the parameterised scripts, policy id, and redeem address for a gift
-   * card seeded by `seedUtxo`. Pure: no wallet or network access, so it is safe
-   * to call from a frontend to preview an address.
-   */
-  getScripts(tokenName: string, seedUtxo: SeedUtxo): GiftCardScripts {
-    const tokenNameHex = stringToHex(tokenName);
-    const giftCardScript = this.giftCardCbor(
-      tokenNameHex,
-      seedUtxo.txHash,
-      seedUtxo.outputIndex,
-    );
-    const policyId = resolveScriptHash(giftCardScript, LANGUAGE_VERSION);
-    const redeemScript = this.redeemCbor(tokenNameHex, policyId);
-    return {
-      giftCardScript,
-      policyId,
-      redeemScript,
-      redeemAddress: this.builder.scriptAddress({
-        code: redeemScript,
-        version: LANGUAGE_VERSION,
-      }),
-      unit: policyId + tokenNameHex,
-    };
-  }
+export type Raffle = RaffleState & { utxo: UTxO };
 
-  /**
-   * Build a transaction that mints a unique gift-card token and locks
-   * `giftValue` at the redeem script address. Returns the built, UNSIGNED
-   * transaction: `await built.sign()` then `await built.submit()` (the wallet
-   * signs), or hand `built.tx` to your own signer.
-   */
-  createGiftCard = async (
-    tokenName: string,
-    giftValue: GiftValue,
-  ): Promise<BuiltTx> => {
-    // The one-shot policy is parameterised by a UTxO the transaction spends,
-    // so the token can never be minted again: take one of the wallet's.
-    const { utxos } = await this.builder.readPayer(this.wallet);
-    const seed = utxos[0];
-    if (seed === undefined) throw new Error("No UTxOs found in wallet");
-    const tokenNameHex = stringToHex(tokenName);
-    const { giftCardScript, redeemAddress, unit } = this.getScripts(tokenName, seed);
+export type LaVueltaProvider = IFetcher & ISubmitter;
 
-    return this.builder.build(
-      [
-        spend.pubKey({ utxo: seed, label: "seed" }),
-        mint.plutus({
-          script: { code: giftCardScript, version: LANGUAGE_VERSION },
-          redeemer: { data: mConStr0([]) },
-          assets: { [tokenNameHex]: 1n },
-        }),
-        output({
-          address: redeemAddress,
-          value: { ...giftValue, [unit]: 1n },
-          // The redeem side re-derives the scripts from this datum.
-          datum: {
-            type: "inline",
-            data: [seed.txHash, seed.outputIndex, tokenNameHex],
-          },
-          label: "giftCard",
-        }),
-      ],
-      { payer: this.wallet },
-    );
-  };
+// ------------------------------------------------------------- encoding
 
-  /**
-   * Build a transaction that burns a gift-card token and releases the locked
-   * assets to the wallet. `giftCardUtxo` is the UTxO sitting at the redeem
-   * script address (see `getGiftCardUtxo`). Returns the built, UNSIGNED
-   * transaction, as `createGiftCard` does.
-   */
-  redeemGiftCard = async (giftCardUtxo: UTxO): Promise<BuiltTx> => {
-    const inlineDatum = deserializeDatum<List>(
-      giftCardUtxo.output.plutusData!,
-    ).list;
-    const paramTxHash = (inlineDatum[0] as BuiltinByteString).bytes;
-    const paramTxId = Number((inlineDatum[1] as Integer).int);
-    const tokenNameHex = (inlineDatum[2] as BuiltinByteString).bytes;
+// Plain hex helpers (no Node Buffer, so this module also runs in a browser).
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const fromHex = (h: string) =>
+  Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 
-    const giftCardScript = this.giftCardCbor(tokenNameHex, paramTxHash, paramTxId);
-    const policyId = resolveScriptHash(giftCardScript, LANGUAGE_VERSION);
-    const redeemScript = this.redeemCbor(tokenNameHex, policyId);
+/** blake2b-256 of raw bytes, as hex. */
+export function blake2b256(bytesHex: string): string {
+  return hex(blake2b(fromHex(bytesHex), { dkLen: 32 }));
+}
 
-    return this.builder.build(
-      [
-        spend.plutus({
-          utxo: giftCardUtxo,
-          script: { code: redeemScript, version: LANGUAGE_VERSION },
-          redeemer: { data: "" },
-          label: "giftCard",
-        }),
-        mint.plutus({
-          script: { code: giftCardScript, version: LANGUAGE_VERSION },
-          redeemer: { data: mConStr1([]) },
-          assets: { [tokenNameHex]: -1n },
-        }),
-      ],
-      { payer: this.wallet },
-    );
-  };
+/** The commitment the operator publishes for a secret (spec §3.3). */
+export function commitmentOf(secretHex: string): string {
+  return blake2b256(secretHex);
+}
 
-  /**
-   * Find the gift-card UTxO produced by a `createGiftCard` transaction: the
-   * output carrying an inline datum (the one locked at the redeem address).
-   */
-  getGiftCardUtxo = async (txHash: string): Promise<UTxO | undefined> => {
-    const utxos = await this.provider.fetchUTxOs(txHash);
-    return utxos.find((u) => u.output.plutusData !== undefined);
+export function configToData(c: Config): Data {
+  // SettingsValue { config: Config } — a single-field constructor, the shape
+  // ContractsLibrary `settings_typed` admits.
+  return mConStr0([mConStr0([c.ticketIssuer, c.operator, c.maxTicketsPerPlayer])]);
+}
+
+function entriesToData(entries: Entry[]): Data {
+  // Aiken `Pairs<K, V>` is a Plutus map, in order.
+  return new Map<Data, Data>(entries.map((e) => [e.player, e.tickets]));
+}
+
+export function raffleDatumToData(r: RaffleState): Data {
+  return mConStr0([
+    r.raffleId,
+    stringToHex(r.label),
+    stringToHex(r.week),
+    r.closeTime,
+    r.revealDeadline,
+    r.commitment,
+    vestingDatumToData(r.prize),
+    entriesToData(r.entries),
+    r.total,
+  ]);
+}
+
+const issueRedeemer = () => mConStr0([]);
+const burnRedeemer = () => mConStr1([]);
+const enterRedeemer = (player: string, amount: number) => mConStr0([player, amount]);
+const settleRedeemer = () => mConStr1([]);
+const openRedeemer = (seed: { txHash: string; outputIndex: number }) =>
+  mConStr0([mConStr0([seed.txHash, seed.outputIndex])]);
+const closeThreadRedeemer = () => mConStr1([]);
+const drawRedeemer = (secretHex: string) => mConStr0([secretHex]);
+const voidRedeemer = () => mConStr1([]);
+
+// Decoding the JSON form Mesh's deserializeDatum returns.
+type J = any;
+const int = (j: J) => Number(BigInt(j.int));
+const bytes = (j: J) => j.bytes as string;
+const textOf = (h: string) => new TextDecoder().decode(fromHex(h));
+
+function credentialFrom(j: J): Credential {
+  return Number(j.constructor) === 0
+    ? { kind: "key", hash: bytes(j.fields[0]) }
+    : { kind: "script", hash: bytes(j.fields[0]) };
+}
+
+function vestingFrom(j: J): VestingDatum {
+  const [beneficiary, locker, vesting, start, end, recovery] = j.fields;
+  return {
+    beneficiary: credentialFrom(beneficiary),
+    locker: credentialFrom(locker),
+    vesting: vesting.list.map((a: J) => ({
+      policyId: bytes(a.fields[0]),
+      assetName: bytes(a.fields[1]),
+      total: BigInt(a.fields[2].int),
+    })),
+    startTime: int(start),
+    endTime: int(end),
+    recoveryTime: int(recovery),
   };
 }
+
+export function raffleStateFromCbor(datumCbor: string): RaffleState {
+  const j = deserializeDatum<J>(datumCbor);
+  const f = j.fields;
+  return {
+    raffleId: bytes(f[0]),
+    label: textOf(bytes(f[1])),
+    week: textOf(bytes(f[2])),
+    closeTime: int(f[3]),
+    revealDeadline: int(f[4]),
+    commitment: bytes(f[5]),
+    prize: vestingFrom(f[6]),
+    entries: (f[7].map as J[]).map((kv) => ({ player: bytes(kv.k), tickets: int(kv.v) })),
+    total: int(f[8]),
+  };
+}
+
+// ---------------------------------------------------------- the draw
+
+// Minimal CBOR, matching Plutus `serialiseData` for the entry map: a
+// definite-length map of 28-byte keys to non-negative integers.
+function cborHead(major: number, n: number): string {
+  const m = major << 5;
+  if (n < 24) return (m | n).toString(16).padStart(2, "0");
+  if (n < 0x100) return (m | 24).toString(16) + n.toString(16).padStart(2, "0");
+  if (n < 0x10000) return (m | 25).toString(16) + n.toString(16).padStart(4, "0");
+  if (n < 0x100000000) return (m | 26).toString(16) + n.toString(16).padStart(8, "0");
+  throw new Error("integer too large for this encoder");
+}
+
+export function serialiseEntries(entries: Entry[]): string {
+  let out = cborHead(5, entries.length);
+  for (const e of entries) {
+    out += cborHead(2, e.player.length / 2) + e.player;
+    out += cborHead(0, e.tickets);
+  }
+  return out;
+}
+
+/** The winner, exactly as the raffle validator computes it (spec §4.3). */
+export function winnerOf(secretHex: string, entries: Entry[], total: number): string {
+  if (total <= 0) throw new Error("No entries");
+  const seed = BigInt("0x" + blake2b256(secretHex + serialiseEntries(entries)));
+  let r = Number(seed % BigInt(total));
+  for (const e of entries) {
+    if (r < e.tickets) return e.player;
+    r -= e.tickets;
+  }
+  throw new Error("Entries do not add up to the total");
+}
+
+/** Odds of `player` winning, as a fraction of all tickets entered. */
+export function oddsOf(raffle: RaffleState, player: string): number {
+  const mine = raffle.entries.find((e) => e.player === player)?.tickets ?? 0;
+  return raffle.total === 0 ? 0 : mine / raffle.total;
+}
+
+/** ISO week label, e.g. "2026-W50", used as the ticket asset name. */
+export function weekLabel(date = new Date()): string {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+// ------------------------------------------------------------ scripts
+
+export function deriveScripts(
+  deployment: Deployment,
+  networkId: 0 | 1 = 0,
+  blueprint: Blueprint = bundled(),
+): Scripts {
+  const admin: Credential = { kind: "key", hash: deployment.admin };
+  const settings = settingsTypedScript({
+    seedUtxo: deployment.settingsSeed,
+    proposeAuth: admin,
+    applyAuth: admin,
+    applyDelay: deployment.applyDelay,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  });
+  const settingsPolicy = resolveScriptHash(settings.code, LANGUAGE_VERSION);
+
+  const tickets: PlutusScript = {
+    code: applyParamsToScript(
+      findValidator(blueprint, "tickets.mint"),
+      [settingsPolicy, SETTINGS_TOKEN_NAME],
+      "Mesh",
+    ),
+    version: LANGUAGE_VERSION,
+  };
+  const ticketPolicy = resolveScriptHash(tickets.code, LANGUAGE_VERSION);
+
+  const vestingHash = resolveScriptHash(vestingScript().code, LANGUAGE_VERSION);
+  const raffle: PlutusScript = {
+    code: applyParamsToScript(
+      findValidator(blueprint, "raffle.spend"),
+      [settingsPolicy, SETTINGS_TOKEN_NAME, ticketPolicy, vestingHash],
+      "Mesh",
+    ),
+    version: LANGUAGE_VERSION,
+  };
+  const raffleHash = resolveScriptHash(raffle.code, LANGUAGE_VERSION);
+
+  return {
+    settings,
+    settingsPolicy,
+    settingsAddress: serializePlutusScript(settings, undefined, networkId).address,
+    tickets,
+    ticketPolicy,
+    raffle,
+    raffleHash,
+    raffleAddress: serializePlutusScript(raffle, undefined, networkId).address,
+    raffleRewardAddress: scriptHashToRewardAddress(raffleHash, networkId),
+    vestingHash,
+  };
+}
+
+// ------------------------------------------------------------ contract
+
+export type LaVueltaInput = {
+  provider: LaVueltaProvider;
+  network: NetworkInput;
+  networkId?: 0 | 1;
+  /** Pays fees, receives change and signs. */
+  wallet: TxWallet;
+  deployment: Deployment;
+};
+
+export class LaVuelta {
+  readonly provider: LaVueltaProvider;
+  readonly wallet: TxWallet;
+  readonly builder: TxBuilder;
+  readonly deployment: Deployment;
+  readonly scripts: Scripts;
+  readonly networkId: 0 | 1;
+
+  constructor(input: LaVueltaInput) {
+    this.provider = input.provider;
+    this.wallet = input.wallet;
+    this.deployment = input.deployment;
+    this.networkId = input.networkId ?? 0;
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
+    this.scripts = deriveScripts(input.deployment, this.networkId);
+  }
+
+  private build(parts: PartEntry[]): Promise<BuiltTx> {
+    return this.builder.build(parts, { payer: this.wallet });
+  }
+
+  /** The ticket asset unit for a week. */
+  ticketUnit(week: string): string {
+    return this.scripts.ticketPolicy + stringToHex(week);
+  }
+
+  // ---------------------------------------------------------- queries
+
+  async settingsUtxo(): Promise<UTxO> {
+    const unit = this.scripts.settingsPolicy + SETTINGS_TOKEN_NAME;
+    const utxos = await this.provider.fetchAddressUTxOs(this.scripts.settingsAddress);
+    const found = utxos.find((u) => u.output.amount.some((a) => a.unit === unit));
+    if (!found) throw new Error("Settings UTxO not found: has this deployment been launched?");
+    return found;
+  }
+
+  async raffles(): Promise<Raffle[]> {
+    const utxos = await this.provider.fetchAddressUTxOs(this.scripts.raffleAddress);
+    return utxos
+      .filter((u) => u.output.plutusData && u.output.amount.some((a) => a.unit.startsWith(this.scripts.raffleHash)))
+      .map((utxo) => ({ ...raffleStateFromCbor(utxo.output.plutusData!), utxo }));
+  }
+
+  async raffle(raffleId: string): Promise<Raffle> {
+    const found = (await this.raffles()).find((r) => r.raffleId === raffleId);
+    if (!found) throw new Error(`Raffle ${raffleId} not found`);
+    return found;
+  }
+
+  /** The prize UTxO locked for a raffle (the vesting UTxO with the same datum). */
+  async prizeUtxo(raffle: RaffleState): Promise<UTxO> {
+    const address = serializePlutusScript(vestingScript(), undefined, this.networkId).address;
+    const utxos = await this.provider.fetchAddressUTxOs(address);
+    const want = JSON.stringify(vestingDatumToData(raffle.prize), (_, v) =>
+      typeof v === "bigint" ? v.toString() : v,
+    );
+    const found = utxos.find((u) => {
+      if (!u.output.plutusData) return false;
+      try {
+        const got = JSON.stringify(vestingDatumToData(vestingFromCbor(u.output.plutusData)), (_, v) =>
+          typeof v === "bigint" ? v.toString() : v,
+        );
+        return got === want;
+      } catch {
+        return false;
+      }
+    });
+    if (!found) throw new Error("Prize UTxO not found for this raffle");
+    return found;
+  }
+
+  // ------------------------------------------------------------ setup
+
+  /**
+   * Launch the settings UTxO (ContractsLibrary `launchParts`) and register the
+   * raffle's withdraw-0 credential, in one transaction. The wallet must hold
+   * the deployment's settings seed UTxO and sign as the admin.
+   */
+  async deploy(config: Config): Promise<BuiltTx> {
+    if (config.maxTicketsPerPlayer <= 0) throw new Error("maxTicketsPerPlayer must be positive");
+    const { utxos } = await this.builder.readPayer(this.wallet);
+    const found = utxos.find(
+      (u) =>
+        u.txHash === this.deployment.settingsSeed.txHash &&
+        u.outputIndex === this.deployment.settingsSeed.outputIndex,
+    );
+    if (!found) throw new Error("The settings seed UTxO is not in this wallet");
+    const seed = toMeshUtxo(found);
+    return this.build([
+      ...launchParts({
+        script: this.scripts.settings,
+        seedUtxo: seed,
+        datum: { current: configToData(config), next: null, nextApply: null },
+        applyAuth: { kind: "key", hash: this.deployment.admin },
+        networkId: this.networkId,
+      }),
+      certificate.stakeRegistration({
+        stake: this.scripts.raffleRewardAddress,
+        witness: { plutus: this.scripts.raffle, redeemer: { data: mConStr0([]) } },
+      }),
+    ]);
+  }
+
+  // ---------------------------------------------------------- tickets
+
+  /** Issue `amount` tickets of `week` to `playerAddress`. Signed by the issuer. */
+  async issueTickets(params: {
+    issuer: string;
+    playerAddress: string;
+    week: string;
+    amount: number;
+  }): Promise<BuiltTx> {
+    const settings = await this.settingsUtxo();
+    const weekHex = stringToHex(params.week);
+    return this.build([
+      referenceInput({ utxo: settings }),
+      mint.plutus({
+        script: this.scripts.tickets,
+        redeemer: { data: issueRedeemer() },
+        assets: { [weekHex]: BigInt(params.amount) },
+      }),
+      output({
+        address: params.playerAddress,
+        value: { lovelace: 1_500_000n, [this.ticketUnit(params.week)]: BigInt(params.amount) },
+      }),
+      guard.pubKey({ keyHash: params.issuer }),
+    ]);
+  }
+
+  // ---------------------------------------------------------- raffles
+
+  /**
+   * Open a raffle and lock its prize in one transaction. The wallet pays the
+   * prize as the sponsor (ContractsLibrary vesting `lockParts`, locker = the
+   * sponsor key) and signs as the operator.
+   */
+  async openRaffle(params: {
+    operator: string;
+    sponsor: string;
+    label: string;
+    week: string;
+    closeTime: number;
+    revealDeadline: number;
+    secretHex: string;
+    prizeLovelace: bigint;
+    now?: number;
+  }): Promise<{ built: BuiltTx; raffleId: string; prize: VestingDatum }> {
+    const now = params.now ?? Date.now();
+    const settings = await this.settingsUtxo();
+    const { utxos } = await this.builder.readPayer(this.wallet);
+    if (!utxos[0]) throw new Error("No UTxOs in the operator wallet");
+    // The largest UTxO, so it can also cover the prize and fees.
+    const seed = toMeshUtxo(
+      [...utxos].sort((a, b) => Number((b.value.lovelace ?? 0n) - (a.value.lovelace ?? 0n)))[0]!,
+    );
+    const raffleId = nftNameFromRef(seed.input);
+    const prize: VestingDatum = {
+      beneficiary: { kind: "script", hash: this.scripts.raffleHash },
+      locker: { kind: "key", hash: params.sponsor },
+      vesting: [{ policyId: "", assetName: "", total: params.prizeLovelace }],
+      startTime: now,
+      endTime: Math.min(now + 1000, params.closeTime),
+      recoveryTime: params.revealDeadline + 1,
+    };
+    const state: RaffleState = {
+      raffleId,
+      label: params.label,
+      week: params.week,
+      closeTime: params.closeTime,
+      revealDeadline: params.revealDeadline,
+      commitment: commitmentOf(params.secretHex),
+      prize,
+      entries: [],
+      total: 0,
+    };
+    const built = await this.build([
+      ...lockParts({ datum: prize, networkId: this.networkId }),
+      referenceInput({ utxo: settings }),
+      spend.pubKey({ utxo: seed }),
+      mint.plutus({
+        script: this.scripts.raffle,
+        redeemer: { data: openRedeemer(seed.input) },
+        assets: { [raffleId]: 1n },
+      }),
+      output({
+        address: this.scripts.raffleAddress,
+        value: { lovelace: 3_000_000n, [this.scripts.raffleHash + raffleId]: 1n },
+        datum: { type: "inline", data: raffleDatumToData(state) },
+      }),
+      guard.pubKey({ keyHash: params.operator }),
+    ]);
+    return { built, raffleId, prize };
+  }
+
+  /** Enter `amount` tickets into a raffle. Signed by the player (the wallet). */
+  async enter(params: { raffle: Raffle; player: string; amount: number; now?: number }): Promise<BuiltTx> {
+    const { raffle, player, amount } = params;
+    const now = params.now ?? Date.now();
+    const settings = await this.settingsUtxo();
+    const entries = raffle.entries.map((e) => ({ ...e }));
+    const mine = entries.find((e) => e.player === player);
+    if (mine) mine.tickets += amount;
+    else entries.push({ player, tickets: amount });
+    const next: RaffleState = { ...raffle, entries, total: raffle.total + amount };
+    // The datum grows with each new player, so the state may need more ada to
+    // stay above the minimum UTxO value. The validator allows adding ada.
+    const current = raffle.utxo.output.amount;
+    const lovelaceNow = BigInt(current.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+    const lovelaceMin = 4310n * BigInt(700 + 60 * entries.length);
+    const value = [
+      { unit: "lovelace", quantity: (lovelaceNow > lovelaceMin ? lovelaceNow : lovelaceMin).toString() },
+      ...current.filter((a) => a.unit !== "lovelace"),
+    ];
+    // Valid until well before close: the validator needs the whole range
+    // before `close_time`.
+    const until = Math.min(now + 10 * 60 * 1000, raffle.closeTime - 60 * 1000);
+    if (until <= now) throw new Error("This raffle is closed for entries");
+    return this.build([
+      referenceInput({ utxo: settings }),
+      spend.plutus({
+        utxo: raffle.utxo,
+        script: this.scripts.raffle,
+        redeemer: { data: enterRedeemer(player, amount) },
+      }),
+      mint.plutus({
+        script: this.scripts.tickets,
+        redeemer: { data: burnRedeemer() },
+        assets: { [stringToHex(raffle.week)]: -BigInt(amount) },
+      }),
+      output({
+        address: this.scripts.raffleAddress,
+        value,
+        datum: { type: "inline", data: raffleDatumToData(next) },
+      }),
+      guard.pubKey({ keyHash: player }),
+      validity({ until: slotStart(this.builder, until) }),
+    ]);
+  }
+
+  /**
+   * Draw a raffle: reveal the secret, burn the thread NFT, and claim the prize
+   * from ContractsLibrary vesting (`claimParts`) with the raffle's withdraw-0
+   * as the authorizer, paying the winner. Returns the winner's key hash.
+   */
+  async draw(params: {
+    raffle: Raffle;
+    secretHex: string;
+    winnerAddress: (keyHash: string) => string;
+    now?: number;
+  }): Promise<{ built: BuiltTx; winner: string }> {
+    const { raffle, secretHex } = params;
+    const now = params.now ?? Date.now();
+    if (now <= raffle.closeTime + 2000) throw new Error("The raffle has not closed yet");
+    const winner = winnerOf(secretHex, raffle.entries, raffle.total);
+    const prizeUtxo = await this.prizeUtxo(raffle);
+    const built = await this.build([
+      spend.plutus({
+        utxo: raffle.utxo,
+        script: this.scripts.raffle,
+        redeemer: { data: settleRedeemer() },
+      }),
+      ...claimParts({
+        vestingUtxo: prizeUtxo,
+        datum: raffle.prize,
+        validFrom: slotStart(this.builder, now - 1000),
+        authorizer: {
+          scriptCbor: this.scripts.raffle.code,
+          redeemer: drawRedeemer(secretHex),
+        },
+      }),
+      mint.plutus({
+        script: this.scripts.raffle,
+        redeemer: { data: closeThreadRedeemer() },
+        assets: { [raffle.raffleId]: -1n },
+      }),
+      output({
+        address: params.winnerAddress(winner),
+        value: prizeUtxo.output.amount,
+      }),
+    ]);
+    return { built, winner };
+  }
+
+  /** Void a raffle that can't be drawn (spec §4.4). Signed by the operator. */
+  async voidRaffle(params: { raffle: Raffle; operator: string; now?: number }): Promise<BuiltTx> {
+    const now = params.now ?? Date.now();
+    const settings = await this.settingsUtxo();
+    return this.build([
+      referenceInput({ utxo: settings }),
+      spend.plutus({
+        utxo: params.raffle.utxo,
+        script: this.scripts.raffle,
+        redeemer: { data: settleRedeemer() },
+      }),
+      withdrawal.plutus({
+        script: this.scripts.raffle,
+        redeemer: { data: voidRedeemer() },
+        amount: 0n,
+      }),
+      mint.plutus({
+        script: this.scripts.raffle,
+        redeemer: { data: closeThreadRedeemer() },
+        assets: { [params.raffle.raffleId]: -1n },
+      }),
+      guard.pubKey({ keyHash: params.operator }),
+      validity({ from: slotStart(this.builder, now - 1000) }),
+    ]);
+  }
+}
+
+function vestingFromCbor(datumCbor: string): VestingDatum {
+  return vestingFrom(deserializeDatum<J>(datumCbor));
+}
+
+export { settingsDatumToData };

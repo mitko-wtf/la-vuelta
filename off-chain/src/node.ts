@@ -9,7 +9,7 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
-import { GiftCardContract } from "./contract.js";
+import { Deployment, LaVuelta } from "./contract.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -38,7 +38,7 @@ export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; url: string };
 
-export type GiftCardEnv = {
+export type LaVueltaEnv = {
   network: Network;
   networkId: 0 | 1;
   provider: ProviderConfig;
@@ -46,7 +46,7 @@ export type GiftCardEnv = {
 };
 
 export type EnvResult =
-  | { ok: true; env: GiftCardEnv }
+  | { ok: true; env: LaVueltaEnv }
   | { ok: false; missing: string[] };
 
 /**
@@ -124,7 +124,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
  * the latest block's time and slot.
  */
 export async function resolveNetwork(
-  env: GiftCardEnv,
+  env: LaVueltaEnv,
   provider: ChainProvider,
 ): Promise<NetworkInput> {
   if (env.provider.kind !== "yaci") return env.network;
@@ -155,42 +155,44 @@ export async function resolveNetwork(
   });
 }
 
-/**
- * Wire up a provider (Yaci devnet or Demeter, per the environment), a
- * mnemonic-backed MeshWallet, and a GiftCardContract. The contract uses the
- * blueprint bundled at build time. The wallet is initialized and ready to use.
- * Backend convenience; a frontend passes its CIP-30 wallet API and constructs
- * GiftCardContract directly.
- */
-export async function createGiftCardContractFromEnv(options: {
-  env: GiftCardEnv;
-}): Promise<{
-  contract: GiftCardContract;
-  wallet: MeshWallet;
-  provider: ChainProvider;
-}> {
-  const { env } = options;
-  // The wallet and the contract share this one provider object on purpose:
-  // MeshWallet reads its UTxOs through the provider's shared cache (kept for
-  // 10 s), and each transaction's submit() clears that cache, so the next
-  // build sees the UTxOs the last one spent as gone.
-  const provider = createProvider(env.provider);
+/** A mnemonic-backed wallet sharing `provider` (so its UTxO cache stays fresh). */
+export async function walletFromMnemonic(
+  env: LaVueltaEnv,
+  provider: ChainProvider,
+  words: string[] = env.mnemonic,
+): Promise<MeshWallet> {
   const wallet = new MeshWallet({
     networkId: env.networkId,
     fetcher: provider,
     submitter: provider,
-    key: { type: "mnemonic", words: env.mnemonic },
+    key: { type: "mnemonic", words },
   });
   await wallet.init();
+  return wallet;
+}
 
-  const contract = new GiftCardContract({
+/**
+ * Wire up a provider (Yaci devnet or Demeter, per the environment), the
+ * backend wallet from MNEMONIC, and a LaVuelta client for `deployment`.
+ * Backend convenience; a frontend builds its own wallet and LaVuelta.
+ */
+export async function createLaVueltaFromEnv(options: {
+  env: LaVueltaEnv;
+  deployment: Deployment;
+}): Promise<{ laVuelta: LaVuelta; wallet: MeshWallet; provider: ChainProvider }> {
+  const { env, deployment } = options;
+  const provider = createProvider(env.provider);
+  const wallet = await walletFromMnemonic(env, provider);
+  const laVuelta = new LaVuelta({
     provider,
     network: await resolveNetwork(env, provider),
+    networkId: env.networkId,
     wallet,
+    deployment,
   });
-
-  return { contract, wallet, provider };
+  return { laVuelta, wallet, provider };
 }
+
 /**
  * On a local Yaci devnet, fund an address from the built-in faucet so a fresh
  * wallet has something to spend. No-op on Demeter (use a pre-funded wallet

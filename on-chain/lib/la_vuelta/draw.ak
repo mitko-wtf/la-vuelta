@@ -80,3 +80,17 @@ test winner_always_an_entrant(secret via fuzz_bytes()) {
 fn fuzz_bytes() -> Fuzzer<ByteArray> {
   fuzz.bytearray_between(1, 64)
 }
+
+test entries_serialise_like_off_chain() {
+  // Mirrors `serialiseEntries` in off-chain/src/contract.test.ts, so the
+  // winner the app computes is the winner the validator checks.
+  let a = #"a11ce0000000000000000000000000000000000000000000000000e4"
+  let b = #"b0b000000000000000000000000000000000000000000000000000e5"
+  cbor.serialise([Pair(a, 30), Pair(b, 20)]) == bytearray.concat(
+    #"a2581c",
+    bytearray.concat(
+      a,
+      bytearray.concat(#"181e581c", bytearray.concat(b, #"14")),
+    ),
+  )
+}
