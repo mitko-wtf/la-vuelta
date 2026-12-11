@@ -8,7 +8,7 @@ import { fromStats, levelOf, REASON, sampleModel, type Customer, type Model, typ
 import { drawQR, stickerPng } from "./qr";
 import * as S from "./sample";
 import {
-  $, $$, artParts, cap, DAYS_LONG, deltaPill, esc, fmt, icons, initials, MONTHS, MONTHS_LONG, nextDraw, pct, toast,
+  $, $$, artParts, cap, DAYS_LONG, deltaPill, esc, fmt, icons, initials, MONTHS, MONTHS_LONG, nextDraw, pct, toast, when,
 } from "./util";
 
 let clientP: Promise<typeof import("../lib/client")> | null = null;
@@ -154,11 +154,13 @@ let loadFailed = false;
 async function refresh() {
   if (demo) {
     M = sampleModel(shop, explorer);
+    INV = sampleInvites();
   } else {
     const api = await client();
     try {
       const [st, raffles] = await Promise.all([authed(() => api.merchantStats(slug)), loadRaffles()]);
       M = fromStats(st, raffles, explorer);
+      INV = await api.shopInvites(slug).catch(() => INV);
       loadFailed = false;
     } catch (e) {
       if (!loadFailed) toast("Algo no anduvo al traer tus números. Probá de nuevo en un momento.", "err");
@@ -284,7 +286,11 @@ function renderInicio() {
 
   const retPill = k.returningPrev !== undefined ? deltaPill(k.returning, k.returningPrev) : `<span class="pill flat">${k.players ? pct((k.returning / k.players) * 100, 0) : "0%"}</span>`;
   $("#kpis").innerHTML = [
-    kpiCard("Visitas esta semana", k.scans[0], "scan-line", "t-sol", deltaPill(k.scans[0], k.scans[1]), `vs. ${fmt(k.scans[1])} la semana pasada`),
+    k.split
+      ? kpiCard("Escaneos esta semana", k.split.scans, "scan-line", "t-sol",
+        `<span class="pill cel"><i data-lucide="shopping-bag"></i>+${fmt(k.split.purchases)} ${k.split.purchases === 1 ? "compra" : "compras"}</span>`,
+        `${fmt(k.scans[0])} ${k.scans[0] === 1 ? "visita" : "visitas"} en total, vs. ${fmt(k.scans[1])} la semana pasada`)
+      : kpiCard("Visitas esta semana", k.scans[0], "scan-line", "t-sol", deltaPill(k.scans[0], k.scans[1]), `vs. ${fmt(k.scans[1])} la semana pasada`),
     kpiCard("Clientes que volvieron", k.returning, "repeat-2", "t-ok", retPill, k.returningPrev !== undefined ? `vs. ${fmt(k.returningPrev)} la semana pasada` : `de ${fmt(k.players)} ${k.players === 1 ? "persona" : "personas"} esta semana`),
     kpiCard("Tickets entregados", k.tickets[0], "ticket", "t-cel", deltaPill(k.tickets[0], k.tickets[1]), `vs. ${fmt(k.tickets[1])} la semana pasada`),
     kpiCard("Avisos enviados", k.pushes[0], "megaphone", "t-azul", deltaPill(k.pushes[0], k.pushes[1], true), k.pushFoot ?? ""),
@@ -345,11 +351,6 @@ function renderInicio() {
   $("#gaugeLine").innerHTML = !M.people ? "Todavía no hay visitas esta semana." : need ? `Te faltan <b>${need} ${need === 1 ? "cliente" : "clientes"}</b> que vuelvan para llegar a la meta.` : "¡Llegaste a la meta! Más de la mitad volvió.";
   $("#gauge").setAttribute("aria-label", `${Math.round(rate * 100)} por ciento de clientes volvieron. Meta: 50 por ciento.`);
 
-  // Route (sample)
-  const rmax = Math.max(...S.ROUTE.map((r) => r.v));
-  $("#routeList").innerHTML = S.ROUTE.map((r) =>
-    `<div class="route-row"><span class="tile t-cel"><i data-lucide="${r.ico}"></i></span><div><b>${r.n}</b><span>${r.s}</span></div><div class="hbar"><i style="width:${(r.v / rmax) * 100}%"></i></div><span class="n">${r.v}</span></div>`).join("");
-
   const ej = (sel: string, on: boolean) => { const e = document.querySelector<HTMLElement>(sel); if (e) e.hidden = !on; };
   ej("[data-ej-area]", false);
   ej("[data-ej-activity]", M.demo);
@@ -365,7 +366,7 @@ const emptyRow = (cols: number, ico: string, title: string, line: string) =>
 function renderActivity() {
   const rows = M.activity.slice(0, 10);
   $("#activityTable tbody").innerHTML = rows.length ? rows.map((a) => {
-    const proof = a.txHash
+    const proof = a.txHash && !a.queued
       ? `<a class="verified" href="${esc(txUrl(a.txHash))}" target="_blank" rel="noopener" title="Verificado en la red pública"><i data-lucide="badge-check"></i>Verificado</a>`
       : a.sample ? `<span class="verified" style="cursor:default"><i data-lucide="badge-check"></i>Verificado</span>`
         : `<span class="pending"><i data-lucide="loader"></i>Registrando...</span>`;
@@ -488,44 +489,52 @@ async function qrShow() {
     if (left <= 10) r.setAttribute("stroke", "#B23A26");
     if (left <= 0) {
       clearInterval(qrTimer);
-      const b = $("#qrBox");
-      b.classList.add("expired");
-      b.insertAdjacentHTML("beforeend", `<div class="exp"><span>Este QR venció</span><button class="btn btn-secondary btn-sm" id="again"><i data-lucide="refresh-cw"></i>Mostrar otro</button></div>`);
-      const w = document.getElementById("waiting");
-      if (w) w.innerHTML = demo ? "" : "<i></i>Si ya lo escaneó, en unos segundos aparece acá.";
-      icons();
-      $("#again").onclick = () => void qrShow();
+      if (demo) showExpired();
+      else { const w = document.getElementById("waiting"); if (w) w.innerHTML = "<i></i>Revisando si lo escaneó..."; }
     }
   };
   tickDown();
   qrTimer = setInterval(tickDown, 250);
 
-  // Watch for the redemption: the purchase shows up in the shop's activity
-  // once its tickets are on their way.
+  // Ask the server whether this code was used, every 2 s, until it is used or
+  // expired (plus a little margin for a scan right at the end).
   if (!demo) {
-    const seen = new Set(M.activity.map((a) => `${a.at}|${a.address}`));
     pollTimer = setInterval(async () => {
-      if (Date.now() > expiresAt + 90000) { clearInterval(pollTimer); return; }
       try {
-        const st = await (await client()).merchantStats(slug);
-        const hit = st.recent.find((r) => r.reason === "purchase" && r.amount === n && r.at >= createdAt - 2000 && !seen.has(`${r.at}|${r.playerAddress}`));
-        if (hit) {
+        const api = await client();
+        const st = await api.cashierCodeStatus(slug, code);
+        if (st.used) {
           clearInterval(pollTimer);
-          qrDone(n, { address: hit.playerAddress, txHash: hit.txHash });
+          qrDone(st.tickets || n, { who: st.by ?? "Tu cliente", real: true });
           void refresh();
+          setTimeout(() => void refresh(), 4000);
+        } else if (st.expired && Date.now() > expiresAt) {
+          clearInterval(pollTimer);
+          showExpired();
         }
       } catch (e) {
         if (is401(e)) { clearInterval(pollTimer); void refresh(); }
       }
-    }, 2500);
+    }, 2000);
   }
 }
 
-function qrDone(n: number, o: { who?: string; address?: string; txHash?: string }) {
+function showExpired() {
+  const b = document.getElementById("qrBox");
+  if (!b || b.classList.contains("expired")) return;
+  b.classList.add("expired");
+  b.insertAdjacentHTML("beforeend", `<div class="exp"><span>Venció, generá otro</span><button class="btn btn-primary btn-sm" id="again"><i data-lucide="refresh-cw"></i>Generar otro</button></div>`);
+  const t = document.getElementById("tleft"); if (t) t.textContent = "0";
+  const w = document.getElementById("waiting"); if (w) w.remove();
+  icons();
+  $("#again").onclick = () => void qrShow();
+}
+
+function qrDone(n: number, o: { who?: string; address?: string; txHash?: string; real?: boolean }) {
   clearInterval(qrTimer); clearInterval(pollTimer);
   const c = o.address ? M.customers.find((x) => x.address === o.address) : M.customers.find((x) => x.name === o.who);
   const name = o.address ? `Tarjeta ${o.address.slice(-4).toUpperCase()}` : (o.who ?? "Tu cliente");
-  const total = (c?.ticketsWeek ?? 0) + (o.address ? 0 : n);
+  const total = o.real ? 0 : (c?.ticketsWeek ?? 0) + (o.address ? 0 : n);
   if (demo) { M.today.buys += 1; M.today.tickets += n; renderToday(); }
   $("#qrPanel").innerHTML =
     `<div class="success"><div class="ok"><i data-lucide="check"></i></div><h3>¡Listo!</h3>` +
@@ -618,8 +627,8 @@ function renderAviso() {
   $("#sendLabel").textContent = n ? `Mandar a ${fmt(n)} ${n === 1 ? "vecino" : "vecinos"}` : "Mandar aviso";
   $("#pushTable tbody").innerHTML = M.pushes.length ? M.pushes.map((p) => {
     const cls = p.audience === "Todos" ? "grey" : p.audience === "Habitués" ? "cel" : "sol";
-    return `<tr><td style="white-space:nowrap">${esc(p.label)}</td><td style="min-width:240px">${esc(p.message)}</td><td><span class="pill ${cls}">${esc(p.audience)}</span></td><td class="num-cell">${p.came === null ? "..." : p.came}</td></tr>`;
-  }).join("") : emptyRow(4, "megaphone", "Todavía no mandaste avisos", "Probá con uno corto: un happy hour o tickets dobles para hoy.");
+    return `<tr><td style="white-space:nowrap">${esc(p.label)}</td><td style="min-width:240px">${esc(p.message)}</td><td><span class="pill ${cls}">${esc(p.audience)}</span></td><td class="r">${p.reached === null ? "-" : fmt(p.reached)}</td><td class="num-cell">${p.came === null ? "..." : p.came}</td></tr>`;
+  }).join("") : emptyRow(5, "megaphone", "Todavía no mandaste avisos", "Probá con uno corto: un happy hour o tickets dobles para hoy.");
   const now = M.demo ? S.SAMPLE_TODAY : new Date();
   $("#phClock").textContent = now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
   $("#phDate").textContent = `${DAYS_LONG[now.getDay()]}, ${now.getDate()} de ${MONTHS_LONG[now.getMonth()]}`;
@@ -641,7 +650,7 @@ function setupAviso() {
     if (m.length > 140) { toast("El aviso tiene que tener hasta 140 letras."); return; }
     const btn = $<HTMLButtonElement>("#sendBtn");
     if (demo) {
-      M.pushes.unshift({ label: "Recién", message: m, audience: aud, came: null });
+      M.pushes.unshift({ label: "Recién", message: m, audience: aud, reached: audCounts()[aud] ?? 0, came: null });
       renderAviso(); icons();
       toast(`¡Enviado! Les llega a ${fmt(audCounts()[aud] ?? 0)} vecinos en unos segundos.`);
       return;
@@ -897,9 +906,115 @@ function renderLevels() {
   $$<HTMLElement>("[data-lvl-count]").forEach((e) => (e.textContent = fmt(counts[e.dataset.lvlCount as keyof typeof counts])));
 }
 
+// ============================================================ invitá a otro comercio
+
+type Invites = { invites: { code: string; name: string; at: number; joinedAt: number | null }[]; featuredUntil: number | null };
+let INV: Invites = { invites: [], featuredUntil: null };
+const DAY_MS = 86400000;
+function sampleInvites(): Invites {
+  const now = S.SAMPLE_TODAY.getTime();
+  return {
+    invites: [
+      { code: "DEMO2", name: "Verdulería Don Tito", at: now - 1 * DAY_MS, joinedAt: null },
+      { code: "DEMO1", name: "Raro café", at: now - 4 * DAY_MS, joinedAt: now - 2 * DAY_MS },
+    ],
+    featuredUntil: now + 5 * DAY_MS,
+  };
+}
+const longDate = (ts: number) => { const d = new Date(ts); return `${DAYS_LONG[d.getDay()]} ${d.getDate()} de ${MONTHS_LONG[d.getMonth()]}`; };
+const featuredNow = () => !!INV.featuredUntil && INV.featuredUntil > (M?.demo ? S.SAMPLE_TODAY.getTime() : Date.now());
+
+function renderInvites() {
+  const f = featuredNow();
+  $("#featuredBanner").hidden = !f;
+  if (f) $("#featuredText").textContent = `Sos comercio del día hasta el ${longDate(INV.featuredUntil!)}: tickets dobles`;
+  const list = INV.invites.slice().sort((a, b) => b.at - a.at);
+  const joined = list.filter((i) => i.joinedAt).length;
+  $("#invCount").textContent = list.length ? `${list.length} ${list.length === 1 ? "invitado" : "invitados"}, ${joined} ${joined === 1 ? "se sumó" : "se sumaron"}` : "";
+  const now = M?.demo ? S.SAMPLE_TODAY.getTime() : Date.now();
+  $("#inviteList").innerHTML = list.length ? list.map((i) =>
+    `<li><div class="who"><span class="ava">${esc(initials(i.name))}</span><div><b>${esc(i.name)}</b><span>${i.joinedAt ? "Se sumó " + esc(when(i.joinedAt, now).toLowerCase()) : "Invitado " + esc(when(i.at, now).toLowerCase())}</span></div></div>` +
+    (i.joinedAt ? `<span class="pill ok"><i data-lucide="check"></i>Se sumó</span>` : `<span class="pill grey"><i data-lucide="clock"></i>Invitado</span>`) + `</li>`).join("")
+    : `<li class="empty-li">Todavía no invitaste a nadie. ¿La panadería de la esquina? ¿El café de enfrente?</li>`;
+  // Sidebar card
+  $("#promoInvK").textContent = f ? "Comercio del día" : "Invitá a un comercio";
+  $("#promoInvH").textContent = f ? "Tickets dobles" : "Tickets dobles 7 días";
+  $("#promoInvP").textContent = f ? `Hasta el ${longDate(INV.featuredUntil!)}. Gracias por invitar a un vecino.` : "Cuando un vecino comercio se suma con tu link, tus clientes suman el doble.";
+  $("#promoInvBtn").innerHTML = f ? `<i data-lucide="store"></i>Invitar a otro` : `<i data-lucide="store"></i>Invitar`;
+}
+
+let promoIdx = 0;
+function rotatePromo(to?: number) {
+  promoIdx = to ?? (promoIdx + 1) % 2;
+  $$<HTMLElement>("[data-promo]").forEach((e) => (e.hidden = +e.dataset.promo! !== promoIdx));
+  $$("#promoDots button").forEach((b, i) => b.classList.toggle("on", i === promoIdx));
+}
+
+function waNumber(raw: string) {
+  let d = raw.replace(/\D/g, "").replace(/^0+/, "");
+  if (!d) return "";
+  if (!d.startsWith("54")) d = (d.length === 10 ? "549" : d.length === 8 ? "54911" : "") + d;
+  return d;
+}
+
+function showInviteLink(name: string, contact: string, link: string) {
+  $("#invOutName").textContent = name;
+  $<HTMLInputElement>("#invLink").value = link;
+  const msg = `¡Hola! Soy de ${shop.name}. Nos sumamos a La Vuelta: los vecinos escanean un QR en la vidriera, suman tickets y participan de sorteos los jueves. Es gratis y trae gente al local. ¿Se suman? Acá está todo: ${link}`;
+  const n = waNumber(contact);
+  $<HTMLAnchorElement>("#invWa").href = `https://wa.me/${n}?text=${encodeURIComponent(msg)}`;
+  drawQR($<SVGSVGElement>("#invQR"), link, { hole: 0 });
+  $("#inviteForm").hidden = true;
+  $("#inviteOut").hidden = false;
+  icons();
+}
+
+function setupInvites() {
+  $$("#promoDots button").forEach((b, i) => b.addEventListener("click", () => rotatePromo(i)));
+  $("#promoInvBtn").addEventListener("click", () => {
+    closeSide();
+    setTimeout(() => { $("#inviteCard").scrollIntoView({ behavior: "smooth", block: "start" }); $<HTMLInputElement>("#invName").focus({ preventScroll: true }); }, 80);
+  });
+  $("#inviteForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $<HTMLInputElement>("#invName").value.trim(), contact = $<HTMLInputElement>("#invContact").value.trim();
+    if (!name) { toast("Escribí el nombre del comercio."); return; }
+    const btn = $<HTMLButtonElement>("#invGo");
+    if (demo) {
+      INV.invites.unshift({ code: "DEMO" + Date.now(), name, at: S.SAMPLE_TODAY.getTime(), joinedAt: null });
+      showInviteLink(name, contact, `${location.origin}/landing.html?comercio=DEMO${INV.invites.length}#comercios`);
+      renderInvites(); icons();
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const api = await client();
+      const r = await authed(() => api.inviteShop(slug, name, contact));
+      showInviteLink(name, contact, new URL(r.link, location.origin).href);
+      INV = await api.shopInvites(slug).catch(() => INV);
+      renderInvites(); icons();
+      toast("Listo, tu invitación está lista para mandar.");
+    } catch (err) {
+      toast((err as Error).message || "Algo no anduvo. Probá de nuevo en un momento.", "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("#invCopy").addEventListener("click", async () => {
+    const v = $<HTMLInputElement>("#invLink").value;
+    try { await navigator.clipboard.writeText(v); toast("Link copiado."); } catch { $<HTMLInputElement>("#invLink").select(); toast("Copialo con el dedo o con Ctrl+C."); }
+  });
+  $("#invNew").addEventListener("click", () => {
+    $("#inviteOut").hidden = true; $("#inviteForm").hidden = false;
+    $<HTMLInputElement>("#invName").value = ""; $<HTMLInputElement>("#invContact").value = "";
+    $<HTMLInputElement>("#invName").focus();
+  });
+}
+
 // ============================================================ boot
 
 function renderData() {
+  renderInvites();
   renderInicio();
   renderToday();
   renderResults();
@@ -950,7 +1065,9 @@ async function boot() {
   setupClients();
   setupSettings();
   await refresh();
+  setupInvites();
   setInterval(tickCountdown, 30000);
+  setInterval(() => rotatePromo(), 8000);
   if (!demo) setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 15000);
 }
 

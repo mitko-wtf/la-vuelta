@@ -96,7 +96,7 @@
         <a href="#ayuda" data-help><i data-lucide="life-buoy"></i>Ayuda por WhatsApp</a>
         <a href="#salir" id="logout"><i data-lucide="log-out"></i>Cerrar sesión</a>
       </nav>
-      <div class="promo">
+      <div class="promo" data-promo="0">
         <div class="promo-k">Próximo sorteo</div>
         <h4 data-draw-when>Jueves a las 21:00</h4>
         <p data-draw-line>Faltan pocos días.</p>
@@ -107,6 +107,13 @@
         </div>
         <a class="btn btn-primary btn-sm btn-block" href="#sorteos"><i data-lucide="gift"></i>Ver sorteos</a>
       </div>
+      <div class="promo promo-invite" data-promo="1" hidden>
+        <div class="promo-k" id="promoInvK">Invitá a un comercio</div>
+        <h4 id="promoInvH">Tickets dobles 7 días</h4>
+        <p id="promoInvP">Cuando un vecino comercio se suma con tu link, tus clientes suman el doble.</p>
+        <a class="btn btn-primary btn-sm btn-block" href="#inicio" id="promoInvBtn"><i data-lucide="store"></i>Invitar</a>
+      </div>
+      <div class="promo-dots" id="promoDots"><button aria-label="Próximo sorteo" class="on"></button><button aria-label="Invitá a un comercio"></button></div>
     </div>
   </aside>
   <div class="scrim" id="sideScrim"></div>
@@ -226,13 +233,31 @@
         </div>
 
         <div class="grid row-2-1">
-          <article class="card">
+          <article class="card invite-card" id="inviteCard">
+            <div class="featured" id="featuredBanner" hidden><i data-lucide="sparkles"></i><span id="featuredText">Sos comercio del día: tickets dobles</span></div>
             <div class="card-head">
-              <div><h3>Lo que te trajo la ruta</h3><div class="sub">Vecinos que pasaron por otro comercio de la Ruta del vermut y después vinieron a vos</div></div>
-              <span class="tag-ej" data-ej>Ejemplo</span>
+              <div><h3>Invitá a otro comercio</h3><div class="sub">Invitá a un vecino comercio. Cuando se suma, tus clientes suman <b>tickets dobles 7 días</b>.</div></div>
+              <span class="tile t-sol"><i data-lucide="store"></i></span>
             </div>
-            <div class="route-list" id="routeList"></div>
-            <div class="note" style="margin-top:16px"><i data-lucide="heart-handshake"></i><span>Y vos les mandaste <b>41 vecinos</b> a ellos. Así funciona la vuelta: todos ganan clientes.</span></div>
+            <form class="invite-form" id="inviteForm" autocomplete="off">
+              <div class="field"><label for="invName">Nombre del comercio</label><input class="input" id="invName" placeholder="Ej: Panadería La Espiga" maxlength="60" required></div>
+              <div class="field"><label for="invContact">WhatsApp <span class="muted">(opcional)</span></label><input class="input" id="invContact" inputmode="tel" placeholder="Ej: 11 5555 5555" maxlength="30"></div>
+              <button class="btn btn-primary" id="invGo" type="submit"><i data-lucide="send"></i>Crear invitación</button>
+            </form>
+            <div class="invite-out" id="inviteOut" hidden>
+              <div class="invite-link">
+                <p class="lbl">Mandale este link a <b id="invOutName"></b></p>
+                <input class="input" id="invLink" readonly aria-label="Link de la invitación">
+                <div class="invite-actions">
+                  <button class="btn btn-secondary btn-sm" id="invCopy" type="button"><i data-lucide="copy"></i>Copiar</button>
+                  <a class="btn btn-dark btn-sm" id="invWa" target="_blank" rel="noopener"><i data-lucide="message-circle"></i>Mandar por WhatsApp</a>
+                  <button class="btn btn-ghost btn-sm" id="invNew" type="button">Invitar a otro</button>
+                </div>
+              </div>
+              <div class="invite-qr"><svg id="invQR" role="img" aria-label="QR de la invitación"></svg><small>Mostralo en persona</small></div>
+            </div>
+            <div class="invite-list-head"><b>Tus invitaciones</b><span class="muted small" id="invCount"></span></div>
+            <ul class="invite-list" id="inviteList"></ul>
           </article>
 
           <article class="card assistant">
@@ -353,7 +378,7 @@
         <article class="card" style="margin-top:20px">
           <div class="card-head"><div><h3>Avisos que mandaste</h3><div class="sub">"Vinieron" cuenta a los que pasaron por tu local hasta 24 horas después</div></div><span class="tag-ej" data-ej-push hidden>Ejemplo</span></div>
           <div class="tbl-scroll"><table class="table" id="pushTable">
-            <thead><tr><th>Cuándo</th><th>Mensaje</th><th>A quién</th><th class="r">Vinieron</th></tr></thead>
+            <thead><tr><th>Cuándo</th><th>Mensaje</th><th>A quién</th><th class="r">Les llegó</th><th class="r">Vinieron</th></tr></thead>
             <tbody></tbody>
           </table></div>
         </article>

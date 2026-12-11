@@ -229,7 +229,7 @@ body.demo [data-ej],body.demo .tag-ej{display:none !important}
 .table tbody tr:hover td{background:#FCFBF9}
 .table td.num-cell{font-weight:700;font-size:1.05rem;letter-spacing:-.03em;text-align:right;font-variant-numeric:tabular-nums}
 .who{display:flex;align-items:center;gap:10px;min-width:0}
-.who .ava{width:36px;height:36px;font-size:13px;color:var(--lv-ink);background:var(--lv-niebla);border:var(--lv-hairline)}
+.who .ava{display:grid;place-items:center;width:36px;height:36px;font-size:13px;color:var(--lv-ink);background:var(--lv-niebla);border:var(--lv-hairline)}
 .who b{display:block;font-weight:600;font-size:var(--lv-text-sm);white-space:nowrap}
 .who span{display:block;font-size:13px;color:var(--lv-ink-soft);white-space:nowrap}
 .tk{display:inline-flex;align-items:center;gap:6px;font-weight:600}
@@ -576,6 +576,36 @@ body.demo [data-ej],body.demo .tag-ej{display:none !important}
   .cashier .card-head{margin-bottom:12px}
   .user{display:none}
   .grid{gap:12px;margin-bottom:12px}
+}
+
+/* ---------------- Invitá a otro comercio ---------------- */
+.featured{display:flex;align-items:center;gap:10px;margin:-8px -8px 18px;padding:12px 14px;border-radius:12px;background:var(--lv-sol);color:var(--lv-ink);font-weight:600;box-shadow:var(--lv-shadow-btn)}
+.featured svg{width:20px;height:20px}
+.invite-card .sub b{color:var(--lv-ink);font-weight:600}
+.invite-form{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:12px;align-items:end}
+.invite-form .field{gap:6px}
+.invite-form .btn{min-height:52px}
+.invite-out{display:grid;grid-template-columns:minmax(0,1fr) 132px;gap:16px;align-items:center;margin-top:4px;padding:16px;border-radius:14px;background:var(--lv-sol-soft);border:1px solid #F3DC97}
+.invite-out .lbl b{color:var(--lv-ink)}
+.invite-out .input{margin:8px 0 10px;font-size:var(--lv-text-sm);background:#fff}
+.invite-actions{display:flex;flex-wrap:wrap;gap:8px}
+.invite-qr{background:#fff;border-radius:12px;padding:8px;text-align:center}
+.invite-qr svg{display:block;width:100%;height:auto;aspect-ratio:1}
+.invite-qr small{font-size:13px;color:var(--lv-ink-soft)}
+.invite-list-head{display:flex;justify-content:space-between;align-items:baseline;margin:20px 0 6px}
+.invite-list-head b{font-weight:600}
+.invite-list{list-style:none;margin:0;padding:0}
+.invite-list li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px dashed var(--lv-line)}
+.invite-list li .who{flex:1}
+.invite-list .empty-li{color:var(--lv-ink-soft);font-size:var(--lv-text-sm);justify-content:center;border-top:0;padding:14px 0}
+.promo-dots{display:flex;justify-content:center;gap:6px;margin-top:10px}
+.promo-dots button{width:8px;height:8px;padding:0;border-radius:50%;border:0;background:var(--lv-track)}
+.promo-dots button.on{background:var(--lv-sol-deep);width:18px;border-radius:4px}
+@media (max-width:720px){
+  .invite-form{grid-template-columns:1fr}
+  .invite-out{grid-template-columns:1fr}
+  .invite-qr{width:180px;margin:0 auto}
+  .invite-actions .btn{flex:1}
 }
 
 /* ---------------- PIN login ---------------- */

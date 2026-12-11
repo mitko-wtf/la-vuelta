@@ -40,10 +40,10 @@ export const ROUTE = [
 ];
 
 export const PUSHES = [
-  { d: "Jue 10 dic, 16:30", m: "Happy hour hoy de 18 a 20. Vermut de la casa 2x1 y tickets dobles. ¡Te esperamos!", a: "Todos", v: 21 },
-  { d: "Mar 8 dic, 12:00", m: "Es feriado y estamos abiertos. Hoy los tickets valen doble.", a: "Todos", v: 9 },
-  { d: "Vie 4 dic, 18:00", m: "Llegó el vermut de la casa nuevo. La primera ronda suma +3 tickets.", a: "Habitués", v: 12 },
-  { d: "Mar 1 dic, 17:00", m: "Hace rato que no te vemos. Esta semana tu primer vermut suma +5 tickets.", a: "No vienen hace 30 días", v: 6 },
+  { d: "Jue 10 dic, 16:30", m: "Happy hour hoy de 18 a 20. Vermut de la casa 2x1 y tickets dobles. ¡Te esperamos!", a: "Todos", r: 398, v: 21 },
+  { d: "Mar 8 dic, 12:00", m: "Es feriado y estamos abiertos. Hoy los tickets valen doble.", a: "Todos", r: 395, v: 9 },
+  { d: "Vie 4 dic, 18:00", m: "Llegó el vermut de la casa nuevo. La primera ronda suma +3 tickets.", a: "Habitués", r: 61, v: 12 },
+  { d: "Mar 1 dic, 17:00", m: "Hace rato que no te vemos. Esta semana tu primer vermut suma +5 tickets.", a: "No vienen hace 30 días", r: 74, v: 6 },
 ];
 
 export type Campaign = {
