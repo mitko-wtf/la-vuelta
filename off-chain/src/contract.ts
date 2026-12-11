@@ -429,8 +429,17 @@ export class LaVuelta {
     const want = JSON.stringify(vestingDatumToData(raffle.prize), (_, v) =>
       typeof v === "bigint" ? v.toString() : v,
     );
+    // Anyone can pay to the vesting address with a copy of this datum, so
+    // only a UTxO holding at least the promised assets is the prize (the
+    // validator checks the winner gets that much; see SECURITY.md F1).
+    const holdsPromised = (u: UTxO) =>
+      raffle.prize.vesting.every((a) => {
+        const unit = a.policyId === "" ? "lovelace" : a.policyId + a.assetName;
+        const have = BigInt(u.output.amount.find((x) => x.unit === unit)?.quantity ?? "0");
+        return have >= a.total;
+      });
     const found = utxos.find((u) => {
-      if (!u.output.plutusData) return false;
+      if (!u.output.plutusData || !holdsPromised(u)) return false;
       try {
         const got = JSON.stringify(vestingDatumToData(vestingFromCbor(u.output.plutusData)), (_, v) =>
           typeof v === "bigint" ? v.toString() : v,

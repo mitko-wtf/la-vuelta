@@ -96,7 +96,7 @@ The withdraw handler with `Draw { secret, sponsor_secret }` requires:
 - `blake2b_256(secret) == commitment`, `blake2b_256(sponsor_secret) == sponsor_commitment` and `total > 0`;
 - the thread NFT is burned;
 - exactly one input at the vesting address, whose datum equals the raffle's `prize`;
-- the winner's key receives at least that prize input's full value.
+- the winner's key (any stake part) receives at least that prize input's full value, and at least the assets the prize datum promises (the `vesting` totals). The second check matters because anyone can pay to the vesting address with a copy of the datum and a few ada.
 
 **Winner selection.** `r = int(blake2b_256(secret ++ sponsor_secret ++ serialise(entries))) mod total`. Walk the entries in order, accumulating counts; the winner is the first player whose running total exceeds `r`. Every ticket has the same chance.
 

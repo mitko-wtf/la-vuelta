@@ -31,6 +31,15 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 
 | ID | Severity | Title | Status |
 |---|---|---|---|
+| F1 | High | A draw could pay out a dust copy of the prize | Fixed |
+
+### F1. A draw could pay out a dust copy of the prize (high, fixed)
+
+The Draw check found "exactly one input at the vesting address whose datum equals the raffle's `prize`" and required the winner to get that input's value. But the vesting address accepts any payment, and the prize datum is public. Anyone can create a UTxO at the vesting address with the same datum and 2 ada. Whoever builds the draw (the operator, or the sponsor once it has both secrets) could spend that copy, pay the winner 2 ada, and leave the real prize locked. After `recovery_time` the sponsor takes the real prize back through vesting `Cancel`. The linear vesting validator does not help: once fully vested it requires no remainder, and it never compares the UTxO's value with the datum's `vesting` totals. This breaks I6 in spirit (the winner does not get the advertised prize) and is a cheap way for a sponsor to dodge paying.
+
+Fix: the Draw handler now also requires the winner to receive at least `promised(prize.vesting)`, the totals the datum promises. A dust copy no longer satisfies the draw unless the builder tops it up to the full prize from its own funds. The off-chain `prizeUtxo` lookup now skips UTxOs that hold less than the promised totals, so the honest builder never picks a copy.
+
+Test: `raffle.draw_with_a_dust_copy_of_the_prize` (failed before the fix, passes now).
 
 ## Known limitations
 

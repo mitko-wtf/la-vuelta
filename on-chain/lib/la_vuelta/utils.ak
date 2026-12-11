@@ -6,6 +6,7 @@ use cardano/address.{Address, Credential, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{Input, Output, Transaction}
 use contracts_library/settings/utils.{get_settings_datum}
+use contracts_library/vesting/types.{VestedAsset}
 use la_vuelta/model.{Config, SettingsValue}
 
 /// Read the protocol config from the settings UTxO passed as a reference
@@ -52,6 +53,17 @@ pub fn value_covers(left: Assets, right: Assets) -> Bool {
           assets.quantity_of(left, policy, name) >= quantity
         },
       )
+}
+
+/// The assets a vesting datum promises in total (`vesting` totals). A prize
+/// UTxO can hold less than this, since anyone can pay to the vesting address
+/// with any datum, so a draw checks the winner gets at least this much too.
+pub fn promised(vesting: List<VestedAsset>) -> Assets {
+  list.foldl(
+    vesting,
+    assets.zero,
+    fn(asset, acc) { assets.add(acc, asset.policy, asset.name, asset.total) },
+  )
 }
 
 /// Same address (payment and stake parts).

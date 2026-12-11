@@ -31,7 +31,8 @@ use la_vuelta/model.{
   RaffleWithdraw, Settle, Void,
 }
 use la_vuelta/utils.{
-  add_entry, inputs_at, outputs_at, paid_to_key, read_config, value_covers,
+  add_entry, inputs_at, outputs_at, paid_to_key, promised, read_config,
+  value_covers,
 }
 
 validator raffle(
@@ -159,14 +160,20 @@ validator raffle(
           d.total > 0,
           // This raffle's own prize, not another raffle's.
           prize == d.prize,
-          // The computed winner receives the whole prize.
-          value_covers(
-            paid_to_key(
-              tx.outputs,
-              draw.winner(secret, sponsor_secret, d.entries, d.total),
-            ),
-            prize_input.output.value,
-          ),
+          // The computed winner receives the whole prize input, and at least
+          // what the prize datum promises (a dust copy of the datum is not
+          // the prize).
+          {
+            let paid =
+              paid_to_key(
+                tx.outputs,
+                draw.winner(secret, sponsor_secret, d.entries, d.total),
+              )
+            and {
+              value_covers(paid, prize_input.output.value),
+              value_covers(paid, promised(d.prize.vesting)),
+            }
+          },
         }
       }
       Void -> {
@@ -676,4 +683,29 @@ test open_with_a_seed_it_does_not_spend() fail {
 
 test open_with_a_bad_commitment() fail {
   run_open(open_tx(RaffleDatum { ..fresh(), commitment: "short" }))
+}
+
+// Review findings -------------------------------------------------------------
+
+/// F1: anyone can send a few ada to the vesting address with a copy of this
+/// raffle's prize datum. A draw that spends the copy instead of the real
+/// prize must not pass: the winner is owed the prize the datum promises.
+test draw_with_a_dust_copy_of_the_prize() fail {
+  let d = fx.raffle_datum(entries(), 50)
+  let copy =
+    Input {
+      ..fx.prize_input(fx.prize()),
+      output: Output {
+        ..fx.prize_input(fx.prize()).output,
+        value: assets.from_lovelace(2_000_000),
+      },
+    }
+  run_draw(
+    fx.secret,
+    Transaction {
+      ..draw_tx(the_winner()),
+      inputs: [fx.raffle_input(d), copy, fx.wallet_input(fx.operator, 5)],
+      outputs: [fx.pay_to(the_winner(), 2_000_000)],
+    },
+  )
 }
