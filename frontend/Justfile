@@ -1,0 +1,31 @@
+# Frontend component (Vite + Node API server): player app, merchant dashboard,
+# landing pages and the verify page, plus the backend in server/.
+# Part of la-vuelta
+#
+# It imports the off-chain library from ../off-chain/dist, so build that first
+# (`just -f off-chain/Justfile build`); the root `just frontend` does it for you.
+# Configuration is read from ../off-chain/.env.local (see .env.example).
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Production bundle into dist/.
+build: _install
+    @npm run --silent build
+
+# Typecheck the app and the API server.
+test: _install
+    @npm run --silent typecheck
+
+# Dev server with the API mounted, against preprod (INDEXER_URL blanked so a
+# devnet left in ../.env is ignored). Long-running: Ctrl-C to stop.
+dev port="5173": _install
+    INDEXER_URL= YACI_ADMIN_URL= npx vite --port {{port}}
+
+# Production build + server, what the hosted demo runs (PORT, default 8787).
+start: build
+    INDEXER_URL= YACI_ADMIN_URL= npm run start
+
+# Keeps .data/ (the backend's small off-chain store).
+clean:
+    @rm -rf node_modules dist

@@ -45,21 +45,21 @@ test: build-on-chain test-on-chain test-off-chain test-integration
 
 # --- Frontend (player app, merchant dashboard, landing) ---
 # Runs the app against preprod with one command (reads off-chain/.env.local;
-# see frontend/.env.example). Open http://localhost:5173
-frontend:
+# see frontend/.env.example). Open http://localhost:5173, or pick another port
+# with `just frontend 5180`. The recipes live in frontend/Justfile.
+frontend port="5173":
     @just -f off-chain/Justfile build
-    @cd frontend && (test -d node_modules || npm install --no-fund --no-audit --loglevel=error)
-    cd frontend && INDEXER_URL= YACI_ADMIN_URL= npx vite --port 5173
+    @just -f frontend/Justfile dev {{port}}
 
 # Production build + server (what the hosted demo runs). http://localhost:8787
 frontend-prod:
     @just -f off-chain/Justfile build
-    @cd frontend && (test -d node_modules || npm install --no-fund --no-audit --loglevel=error)
-    cd frontend && npm run build && INDEXER_URL= YACI_ADMIN_URL= npm run start
+    @just -f frontend/Justfile start
 
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
+    just -f frontend/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
