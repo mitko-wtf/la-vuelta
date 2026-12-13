@@ -1,21 +1,21 @@
 {
   "settingsSeed": {
-    "txHash": "9c454a04150605d5c8b05318ce9102310b1beaa30a79d43f53f0e223e3e13be3",
-    "outputIndex": 0
+    "txHash": "e76b72864f6f61e19bc71489a305598d54ac1cc8f65f8ece2576f3303f964b41",
+    "outputIndex": 1
   },
   "admin": "226bd64827ae6e41ef4ce6fc5f0c9f0d2a7c136e35fb8ef7e28c9355",
   "applyDelay": 3600000,
   "refScripts": {
     "raffle": {
-      "txHash": "cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc",
+      "txHash": "e6841012ad7d54823be43531f4a000fabfb87697402ad953572f5b33d45c97cc",
       "outputIndex": 0
     },
     "tickets": {
-      "txHash": "cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc",
+      "txHash": "e6841012ad7d54823be43531f4a000fabfb87697402ad953572f5b33d45c97cc",
       "outputIndex": 1
     },
     "entryBox": {
-      "txHash": "cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc",
+      "txHash": "e6841012ad7d54823be43531f4a000fabfb87697402ad953572f5b33d45c97cc",
       "outputIndex": 2
     }
   }

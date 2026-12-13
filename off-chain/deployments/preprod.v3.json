@@ -1,0 +1,22 @@
+{
+  "settingsSeed": {
+    "txHash": "9c454a04150605d5c8b05318ce9102310b1beaa30a79d43f53f0e223e3e13be3",
+    "outputIndex": 0
+  },
+  "admin": "226bd64827ae6e41ef4ce6fc5f0c9f0d2a7c136e35fb8ef7e28c9355",
+  "applyDelay": 3600000,
+  "refScripts": {
+    "raffle": {
+      "txHash": "cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc",
+      "outputIndex": 0
+    },
+    "tickets": {
+      "txHash": "cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc",
+      "outputIndex": 1
+    },
+    "entryBox": {
+      "txHash": "cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc",
+      "outputIndex": 2
+    }
+  }
+}

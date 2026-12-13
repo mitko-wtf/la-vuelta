@@ -3,7 +3,7 @@
 //   open a short raffle -> two new players scan shops and get tickets ->
 //   each puts tickets in an entry box -> the server sweeps them into the
 //   raffle -> close -> the sponsor reveals -> the server draws and pays.
-// Usage (with the app running): node scripts/preprod-week.mjs [closeInMinutes]
+// Usage (with the app running): ADMIN_TOKEN=... node scripts/preprod-week.mjs [closeInMinutes]
 
 import { BlockfrostProvider, MeshWallet, deserializeAddress } from "@meshsdk/core";
 import { LaVuelta } from "../dist/index.js";
@@ -44,14 +44,14 @@ async function ticketsHeld(address) {
 // 1. Open a raffle closing in `minutes` (or reuse RAFFLE_ID).
 const opened = process.env.RAFFLE_ID
   ? { raffleId: process.env.RAFFLE_ID }
-  : await api("/api/admin/open", { label: "Prueba de punta a punta", minutes, ada: 20 });
+  : await api("/api/admin/open", { label: "Prueba de punta a punta", minutes, ada: 20, token: process.env.ADMIN_TOKEN });
 log("raffle", opened.raffleId.slice(0, 12), opened.txHash ? `opened tx ${opened.txHash}` : "(reused)");
 
 // 2. Two new players scan shops.
 const players = [await newPlayer("Ana"), await newPlayer("Beto")];
 for (const p of players) {
   for (const shop of ["la-cana", "raro-cafe"]) {
-    const r = await api("/api/scan", { address: p.address, shop });
+    const r = await api("/api/scan", { address: p.address, shop, token: config.stickerTokens?.[shop] });
     log(p.name, "scanned", shop, "+", r.tickets);
   }
 }

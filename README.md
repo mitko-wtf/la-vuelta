@@ -117,19 +117,21 @@ New code for the hackathon is ours. We build on, and credit:
 
 ## Deployed on preprod
 
-Deployed 11 December 2026. Deployment identifiers are in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json); everything below is derived from them (`just -f off-chain/Justfile dev` prints it).
+Deployed 13 December 2026 (raffle v4: sweep refunds, operator and issuer as ContractsLibrary credentials). Deployment identifiers are in [`off-chain/deployments/preprod.json`](off-chain/deployments/preprod.json); everything below is derived from them (`just -f off-chain/Justfile dev` prints it). The previous deployment is kept in `off-chain/deployments/preprod.v3.json`.
 
 | Contract | Source | Policy ID / script hash | Address |
 |---|---|---|---|
-| Settings (`settings_typed`) | ContractsLibrary, used as is | `f94a8a2502454e3e7d242a85aa0c8fbc8cb684ee5ef73a87ed041ee3` | `addr_test1wru54z39qfz5u0nays4gt2sv377ged5yae00ww58a5zpacc9lz8rt` |
+| Settings (`settings_typed`) | ContractsLibrary, used as is | `e1ba902dfcedfa10b32c3354c2972be6c79dbd967d9321f2f4c45d3f` | `addr_test1wrsm4ypdlnkl5y9n9se4fs5h90nv08daje7exg0j7nz960cs6sa09` |
 | Prize lock (linear vesting) | ContractsLibrary, used as is | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` | `addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq` |
-| Tickets (minting policy) | ours | `a411ed44339795b0cb684816d45300d97594f677375d25c132c1e54b` | n/a |
-| Raffle (mint, spend, withdraw-0, publish) | ours | `5e133b06320eb3d6ae6965d0bede714b5b51909fb65101db84b8e8a2` | `addr_test1wp0pxwcxxg8t844wd9jap0k7w994k5vsn7m9zqwmsjuw3gsd49gmj` |
-| Entry box (batched entries) | ours | `57f41e4a54a78a9cf6e88b3d117cc37dca07ca8ec8b938182cbfd960` | `addr_test1wptlg8j22jnc488kaz9n6ytucd7u5p723mytjwqc9jlajcqz2nhpn` |
+| Tickets (minting policy) | ours | `131efa67e6b275a59badb06171a53801683326d60f1cb7516a604523` | n/a |
+| Raffle (mint, spend, withdraw-0, publish) | ours | `2e2362f61dbcacaed1a30be22ada31b996c9a374ec716d5259784d28` | `addr_test1wqhzxchkrk72etk35v97y2k6xxuedjdrwnk8zm2jt9uy62qgp0pl7` |
+| Entry box (batched entries) | ours | `a280eeb78ec648bef7cf18328015a9bf41c719999656c5402b4e7551` | `addr_test1wz3gpm4h3mry30hheuvr9qq44xl5r3cenxt9d32q9d8825gqgm48q` |
 
-Raffle, tickets and entry box are also published as reference scripts at an unspendable address (tx [`cced47b1…36dc`](https://preprod.cexplorer.io/tx/cced47b1ecd298b4c3353201b283f93a3fc5f1310517a983a46af4d1589d36dc)), so transactions don't carry them inline.
+Raffle, tickets and entry box are also published as reference scripts at an unspendable address (tx [`e6841012…97cc`](https://preprod.cexplorer.io/tx/e6841012ad7d54823be43531f4a000fabfb87697402ad953572f5b33d45c97cc)), so transactions don't carry them inline.
 
 On-chain activity so far:
+- **Raffle v4 deploy (13 Dec):** settings launch and raffle registration [`d754cfbe…7d62dd`](https://preprod.cexplorer.io/tx/d754cfbe412aa4603d947242b81a6bbcede740f2603b4358e0b9e44dae7d62dd). Two players' entry boxes ([`13f2f3c0…`](https://preprod.cexplorer.io/tx/13f2f3c0849c1c78d70bbfa8d6030c24937519aa2df52b93887c180317f54a87), [`ff6c6426…`](https://preprod.cexplorer.io/tx/ff6c6426c74c6c1e8f2bbaa0fa685ec14ebde5ab5ea71ad6d8ba2838d493c663)) were swept into a raffle with each player's box ada refunded to them.
+- Earlier weeks below ran on raffle v3 (`preprod.v3.json`).
 - **First full week on preprod (11 Dec):** two players scanned shops, got tickets, dropped them in entry boxes ([`1c57a131…`](https://preprod.cexplorer.io/tx/1c57a131a613dc5111ff540381276e0a15dd95acd8ffbe862d89ca850529ca4b), [`7d97d384…`](https://preprod.cexplorer.io/tx/7d97d384e9feaae1d0f88551677f577461e5f17d361966d96cd4c669ed2071c5)); the server swept both into the raffle in one transaction; after close the sponsor revealed on-chain and the draw paid the winner: [`2f684476…f5802`](https://preprod.cexplorer.io/tx/2f68447662bf63bd45cdc65dfcb62f273155970a02eeff112acaa07ec9bf5802). Reproduce with `node off-chain/scripts/preprod-week.mjs` while `just frontend` runs.
 - Raffle v3 registration (sponsor reveal, entry boxes, security fixes): [`f3012418…2c48a4`](https://preprod.cexplorer.io/tx/f3012418547d7995d5e6c9bd5f973320ce749785b21905496aa141d3072c48a4)
 - Deploy (settings launch + first raffle version registration): [`8d97ec59…a96e50`](https://preprod.cexplorer.io/tx/8d97ec593d4e9bda6f0b2f1bed0db6afbafd4c203c09de693803144595a96e50)

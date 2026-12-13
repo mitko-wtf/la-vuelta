@@ -32,6 +32,25 @@ createServer((req, res) => {
   void api(req, res, () => {
     const url = new URL(req.url ?? "/", "http://localhost");
     let path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
+    // Two hosts, one server: APP_HOST (e.g. app.lavuelta.xyz) serves the player
+    // app and the merchant dashboard; any other host (the bare domain) serves
+    // the landing page and sends app links over to APP_HOST.
+    const appHost = (process.env.APP_HOST ?? "").trim().toLowerCase();
+    const host = (String(req.headers.host ?? "").split(":")[0] ?? "").toLowerCase();
+    const onAppHost = !appHost || host === appHost || host === "localhost" || host === "127.0.0.1";
+    const appPage = path === "/" || path === "/index.html" || /^\/comercio(\.html)?$/.test(path);
+    if (!onAppHost && appPage && !(path === "/" && url.search === "")) {
+      res.statusCode = 302;
+      res.setHeader("location", `https://${appHost}${url.pathname}${url.search}`);
+      return res.end();
+    }
+    // The bare domain shows the landing page (Spanish, or English for English
+    // browsers). Shop QR codes, invites and the "play" buttons carry a query
+    // string (?local=, ?invita=, ?app=1, ?demo=1) and open the player app.
+    if (path === "/" && url.search === "" && (!onAppHost || !appHost)) {
+      const english = /^en\b/i.test(String(req.headers["accept-language"] ?? ""));
+      path = english ? "/landing-en.html" : "/landing.html";
+    }
     if (path.endsWith("/")) path += "index.html";
     let file = join(DIST, path);
     if (!file.startsWith(DIST)) {
