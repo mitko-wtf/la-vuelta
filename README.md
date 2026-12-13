@@ -7,6 +7,7 @@ Built for the Cardano DevX Hackathon 2026.
 ## Team
 
 - Mitko ([@mitko-wtf](https://github.com/mitko-wtf))
+- Camila
 
 ## Overview
 
