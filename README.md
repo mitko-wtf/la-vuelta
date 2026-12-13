@@ -4,6 +4,18 @@
 
 Built for the Cardano DevX Hackathon 2026. La Vuelta is the kickoff's suggested "On-chain loyalty points" dApp, aimed at the weakest Cardano DeFi category in AlphaGrowth's audit, "Incentives & points" (28.8 / 100) ([kickoff](https://alwaystrue.io/hackathon/kickoff)).
 
+## Try it live (preprod)
+
+- **Player app:** [app.lavuelta.xyz](https://app.lavuelta.xyz) (Spanish, phone-sized; works on desktop too). No download, no wallet, no sign-up: a wallet is created in your browser.
+- **Scan a shop without being in Buenos Aires:** each link below is the QR code printed on that shop's window sticker. Open one or more; each gives one free ticket per shop per day, and visiting several shops counts towards the route bonus.
+  - [La Caña Vermutería](https://app.lavuelta.xyz/?local=la-cana&t=YLPNKZ3VMI) · [Raro café](https://app.lavuelta.xyz/?local=raro-cafe&t=RT3GPFQ6NL) · [Verdulería Don Tito](https://app.lavuelta.xyz/?local=don-tito&t=JRSGEJHBVL) · [Heladería del Parque](https://app.lavuelta.xyz/?local=heladeria-del-parque&t=ADGZ22GB4H) · [Panadería La Espiga](https://app.lavuelta.xyz/?local=panaderia-la-espiga&t=JGKAIM75YL)
+- **Enter a raffle:** in the app, pick a raffle and put tickets in (they reach the raffle in the next sweep, about a minute). Open now: "Picada y vermut para 4" and "Desayuno para 2", drawn Thursday 17 December at 21:00 Buenos Aires time (they take tickets issued from Monday 14 December, UTC).
+- **Merchant dashboard (demo data):** [app.lavuelta.xyz/comercio?demo=1](https://app.lavuelta.xyz/comercio?demo=1)
+- **Check a real draw:** [verify page for the raffle v4 draw](https://app.lavuelta.xyz/verificar.html?tx=293ce75dc1f6e09e5f6f967a09c2643a266de3bc1a79a65c6dc5674ed51fc7d9) recomputes the winner in your browser from on-chain data.
+- **Website:** [lavuelta.xyz](https://lavuelta.xyz) (ES/EN).
+
+The hosted server runs on a free plan, so the first load after a quiet spell can take up to a minute.
+
 ## Team
 
 - Mitko ([@mitko-wtf](https://github.com/mitko-wtf))

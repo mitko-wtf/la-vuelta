@@ -14,7 +14,7 @@ import { createLaVueltaFromEnv, loadEnv, LaVueltaEnv, walletFromMnemonic } from 
 //   npm start                                   # status
 //   npx tsx src/cli.ts deploy [cap]             # launch settings, register the raffle
 //   npx tsx src/cli.ts issue <address> <n>      # issue n tickets for this week
-//   npx tsx src/cli.ts open "<label>" <closeInMinutes> <prizeAda>
+//   npx tsx src/cli.ts open "<label>" <closeInMinutes> <prizeAda> [week, e.g. 2026-W51]
 //   npx tsx src/cli.ts list                     # raffles and entries
 //   npx tsx src/cli.ts draw <raffleId>          # reveal and pay the winner
 
@@ -126,7 +126,7 @@ async function issue(address: string, amount: string): Promise<void> {
   await send("issue", await laVuelta.issueTickets({ issuer, playerAddress: address, week: weekLabel(), amount: Number(amount) }));
 }
 
-async function open(label: string, closeInMinutes: string, prizeAda: string): Promise<void> {
+async function open(label: string, closeInMinutes: string, prizeAda: string, week?: string): Promise<void> {
   const env = requireEnv();
   const laVuelta = await client(env);
   const key = deserializeAddress(await (laVuelta.wallet as any).getChangeAddress()).pubKeyHash;
@@ -143,7 +143,8 @@ async function open(label: string, closeInMinutes: string, prizeAda: string): Pr
     sponsor: sponsorKey,
     sponsorCommitment: commitmentOf(sponsorSecretHex),
     label,
-    week: weekLabel(),
+    // A raffle for next week can be opened ahead of time; it takes that week's tickets.
+    week: week ?? weekLabel(),
     closeTime,
     revealDeadline: closeTime + 24 * 60 * 60 * 1000,
     secretHex,
@@ -196,7 +197,7 @@ async function main(): Promise<void> {
     case "issue":
       return issue(args[0]!, args[1]!);
     case "open":
-      return open(args[0]!, args[1]!, args[2]!);
+      return open(args[0]!, args[1]!, args[2]!, args[3]);
     case "list":
       return list();
     case "draw":
