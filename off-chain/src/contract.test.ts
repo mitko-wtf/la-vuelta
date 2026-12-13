@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 
+import { serializeData } from "@meshsdk/core";
+
 import {
   addEntries,
+  asCredential,
   commitmentOf,
+  configToData,
+  credentialIs,
   deriveScripts,
   hasBundledBlueprint,
   oddsOf,
   serialiseEntries,
+  sweepRefunds,
   weekLabel,
   winnerOf,
 } from "./contract.js";
@@ -80,6 +86,35 @@ describe("draw helpers", () => {
   it("labels ISO weeks", () => {
     expect(weekLabel(new Date("2026-12-10T12:00:00Z"))).toBe("2026-W50");
     expect(weekLabel(new Date("2027-01-01T12:00:00Z"))).toBe("2026-W53");
+  });
+});
+
+describe("sweep refunds", () => {
+  const box = (player: string, lovelace: number) =>
+    ({ player, raffleId: "f1", tickets: 1, utxo: { output: { amount: [{ unit: "lovelace", quantity: String(lovelace) }] } } }) as any;
+
+  it("owes each player their boxes' ada, one refund per player, in key order", () => {
+    expect(sweepRefunds([box(bob, 1_500_000), box(alice, 1_500_000), box(bob, 2_000_000)])).toEqual([
+      { player: alice, lovelace: 1_500_000n },
+      { player: bob, lovelace: 3_500_000n },
+    ]);
+  });
+});
+
+describe("config datum", () => {
+  const op = "0b0000000000000000000000000000000000000000000000000000e1";
+
+  it("encodes the roles as ContractsLibrary credentials (key = Constr 0, script = Constr 1)", () => {
+    // Constr 0 [Constr 0 [Constr 0 [issuer], Constr 1 [operator], 50]]
+    expect(
+      serializeData(configToData({ ticketIssuer: alice, operator: { kind: "script", hash: op }, maxTicketsPerPlayer: 50 })),
+    ).toBe("d8799fd8799fd8799f581c" + alice + "ffd87a9f581c" + op + "ff1832ffff");
+  });
+
+  it("treats a bare key hash as a key credential", () => {
+    expect(asCredential(alice)).toEqual({ kind: "key", hash: alice });
+    expect(credentialIs({ kind: "key", hash: alice }, alice)).toBe(true);
+    expect(credentialIs({ kind: "script", hash: alice }, alice)).toBe(false);
   });
 });
 

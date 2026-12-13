@@ -1,9 +1,11 @@
 //// Winner selection for the commit-reveal draw. See `spec/la-vuelta.md` §4.3.
 
 use aiken/cbor
+use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash, blake2b_256}
 use aiken/fuzz
 use aiken/primitive/bytearray
+use la_vuelta/fuzzers
 
 /// The random number the draw uses: a hash of both revealed secrets and the
 /// frozen entry list. Both secrets are committed before any entry, and the
@@ -99,4 +101,75 @@ test entries_serialise_like_off_chain() {
       bytearray.concat(#"181e581c", bytearray.concat(b, #"14")),
     ),
   )
+}
+
+// ------------------------------------------------------------- properties
+// Random entry lists (sorted, one pair per player, 1 to 10 tickets each).
+
+/// Entries and a ticket index `r` with `0 <= r < total`.
+fn entries_and_index() -> Fuzzer<(Pairs<VerificationKeyHash, Int>, Int)> {
+  let entries <- fuzz.and_then(fuzzers.entries_between(1, 12))
+  let r <- fuzz.map(fuzz.int_between(0, fuzzers.total(entries) - 1))
+  (entries, r)
+}
+
+/// The owner of ticket `r`, found a different way: the entry whose range
+/// `[start, start + count)` holds `r`.
+fn owner(entries: Pairs<VerificationKeyHash, Int>, r: Int) -> VerificationKeyHash {
+  let ranges =
+    list.foldl(
+      entries,
+      ([], 0),
+      fn(Pair(p, n), acc) {
+        let (out, start) = acc
+        ([(p, start, start + n), ..out], start + n)
+      },
+    ).1st
+  expect Some((p, _, _)) =
+    list.find(ranges, fn(range) { range.2nd <= r && r < range.3rd })
+  p
+}
+
+test prop_pick_returns_an_entrant(input via entries_and_index()) {
+  let (entries, r) = input
+  let w = pick(entries, r)
+  list.any(entries, fn(Pair(p, _)) { p == w })
+}
+
+test prop_pick_is_the_owner_of_the_ticket(input via entries_and_index()) {
+  let (entries, r) = input
+  pick(entries, r) == owner(entries, r)
+}
+
+/// Each player's first and last ticket go to that player, so moving across
+/// a boundary moves to the next player.
+test prop_pick_respects_boundaries(
+  entries via fuzzers.entries_between(1, 12),
+) {
+  list.foldl(
+    entries,
+    (True, 0),
+    fn(Pair(p, n), acc) {
+      let (ok, start) = acc
+      (ok && pick(entries, start) == p && pick(entries, start + n - 1) == p, start + n)
+    },
+  ).1st
+}
+
+/// Fairness: over every ticket index, each player wins exactly as many
+/// indices as they have tickets.
+test prop_pick_wins_in_proportion_to_tickets(
+  entries via fuzzers.entries_between(1, 8),
+) {
+  let winners = list.map(list.range(0, fuzzers.total(entries) - 1), fn(r) { pick(entries, r) })
+  list.all(entries, fn(Pair(p, n)) { list.count(winners, fn(w) { w == p }) == n })
+}
+
+/// The draw's winner is always an entrant, for random secrets and lists.
+test prop_winner_is_an_entrant(
+  input via fuzz.both(fuzz.bytearray_between(1, 64), fuzzers.entries_between(1, 12)),
+) {
+  let (secret, entries) = input
+  let w = winner(secret, "sponsor", entries, fuzzers.total(entries))
+  list.any(entries, fn(Pair(p, _)) { p == w })
 }

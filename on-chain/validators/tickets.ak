@@ -4,10 +4,13 @@
 
 use aiken/collection/dict
 use aiken/collection/list
+use cardano/address.{Script, VerificationKey}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/transaction.{Transaction}
+use contracts_library/authorization
 use la_vuelta/fixtures as fx
 use la_vuelta/model.{Burn, Issue, TicketAction}
+use la_vuelta/model
 use la_vuelta/utils.{read_config}
 
 validator tickets(settings_policy: PolicyId, settings_token_name: AssetName) {
@@ -18,7 +21,11 @@ validator tickets(settings_policy: PolicyId, settings_token_name: AssetName) {
       Issue -> {
         let config = read_config(tx, settings_policy, settings_token_name)
         and {
-          list.has(tx.extra_signatories, config.ticket_issuer),
+          authorization.is_authorized(
+            config.ticket_issuer,
+            tx.extra_signatories,
+            tx.withdrawals,
+          ),
           list.all(minted, fn(Pair(_, quantity)) { quantity > 0 }),
         }
       }
@@ -91,4 +98,41 @@ test burn_mixed_with_mint() fail {
 
 test nothing_minted() fail {
   run(Burn, Transaction { ..fx.base_tx(), mint: assets.zero })
+}
+
+// Pluggable authorization: the issuer can be a script (a multisig, a DAO),
+// satisfied by running it as a withdraw-0 (ContractsLibrary `authorization`).
+
+fn with_script_issuer(tx: Transaction) -> Transaction {
+  let config =
+    model.Config { ..fx.config(), ticket_issuer: Script(fx.multisig_hash) }
+  Transaction { ..tx, reference_inputs: [fx.settings_input_with(config)] }
+}
+
+test script_issuer_that_ran_issues_tickets() {
+  let tx = with_script_issuer(issue_tx(3, fx.alice))
+  run(Issue, Transaction { ..tx, withdrawals: [Pair(Script(fx.multisig_hash), 0)] })
+}
+
+test script_issuer_that_did_not_run() fail {
+  run(Issue, with_script_issuer(issue_tx(3, fx.issuer)))
+}
+
+/// A withdraw-0 of some other script is not the issuer's.
+test script_issuer_with_another_scripts_withdrawal() fail {
+  let tx = with_script_issuer(issue_tx(3, fx.alice))
+  run(Issue, Transaction { ..tx, withdrawals: [Pair(Script(fx.raffle_hash), 0)] })
+}
+
+/// The config holds a credential, not a bare key: the issuer key's hash as a
+/// script credential is a different authority.
+test key_signature_does_not_satisfy_a_script_with_the_same_hash() fail {
+  let config =
+    model.Config { ..fx.config(), ticket_issuer: Script(fx.issuer) }
+  let tx = issue_tx(3, fx.issuer)
+  run(Issue, Transaction { ..tx, reference_inputs: [fx.settings_input_with(config)] })
+}
+
+test key_issuer_is_a_verification_key_credential() {
+  fx.config().ticket_issuer == VerificationKey(fx.issuer)
 }

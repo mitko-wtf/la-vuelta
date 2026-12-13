@@ -1,16 +1,21 @@
 //// La Vuelta on-chain types. See `spec/la-vuelta.md` §3.
 
 use aiken/crypto.{VerificationKeyHash}
+use cardano/address.{Credential}
 use cardano/assets.{AssetName}
 use cardano/transaction.{OutputReference}
 use contracts_library/vesting/types.{VestingDatum}
 
 /// Protocol configuration, stored in the ContractsLibrary settings UTxO.
+/// The two roles are ContractsLibrary pluggable-authorization credentials
+/// (`contracts_library/authorization.is_authorized`): a key signs, a script
+/// runs as a withdraw-0. Either can be swapped (say, for a multisig) with a
+/// settings update, without redeploying the validators.
 pub type Config {
-  /// Backend key that mints tickets after a confirmed scan or purchase.
-  ticket_issuer: VerificationKeyHash,
-  /// Key that opens, draws and voids raffles.
-  operator: VerificationKeyHash,
+  /// Who mints tickets after a confirmed scan or purchase (the backend).
+  ticket_issuer: Credential,
+  /// Who opens and voids raffles.
+  operator: Credential,
   /// Maximum tickets one player may enter into one raffle.
   max_tickets_per_player: Int,
 }

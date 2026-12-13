@@ -381,6 +381,17 @@ async function settle(raffleId: string) {
 }
 
 let sweeping = false;
+/** A player's own wallet address from their key, so sweep refunds land in their wallet. */
+function playerAddressOf(keyHash: string): string | undefined {
+  for (const address of [...store.funded, ...store.issued.map((i) => i.playerAddress)]) {
+    try {
+      if (deserializeAddress(address).pubKeyHash === keyHash) return address;
+    } catch {
+      /* not a key address */
+    }
+  }
+  return undefined;
+}
 /**
  * Every minute while raffles are open: sweep players' entry boxes into their
  * raffle in one transaction (spec: EnterBatch), up to 50 boxes at a time.
@@ -394,7 +405,7 @@ async function autoSweep() {
       if (Date.now() > r.closeTime - 3 * 60_000) continue;
       const boxes = (await laVuelta.entryBoxes(r.raffleId)).slice(0, 50);
       if (boxes.length === 0) continue;
-      const { built, swept } = await laVuelta.sweep({ raffle: r, boxes });
+      const { built, swept } = await laVuelta.sweep({ raffle: r, boxes, refundAddress: playerAddressOf });
       await built.sign();
       await built.submit();
       console.log(`[la-vuelta] swept ${swept.length} entries into "${r.label}": ${built.txHash}`);
