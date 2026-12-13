@@ -1,8 +1,8 @@
 # Security review
 
-Status: first round and second round done on 2026-12-11. Internal adversarial review of the La Vuelta contracts, done before the hackathon demo. It is not an external audit. The second round added the on-chain sponsor reveal (F6), entry boxes with batched entry (`entry_box` validator, raffle `EnterBatch`), sorted entries and reference scripts; findings F13 to F16 and the measured limits come from that round.
+Status: first round and second round done on 2026-12-11. Internal adversarial review of the La Vuelta contracts, done before the hackathon demo. It is not an external audit. The second round added the on-chain sponsor reveal (F6), entry boxes with batched entry (`entry_box` validator, raffle `EnterBatch`), sorted entries and reference scripts; findings F13 to F16 and the measured limits come from that round. A third pass on 2026-12-12 rechecked the backend findings against the code (B1 to B6 below) and added V1 to V3 after a judge-style review.
 
-Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-chain/validators/entry_box.ak`, `on-chain/lib/la_vuelta/{model,draw,utils}.ak`, how they compose with ContractsLibrary v0.2.0 (`settings_typed`, linear vesting, `authorization`, `withdraw_zero`), the transaction builders in `off-chain/src/contract.ts`, and the backend in `frontend/server/api.ts` (read only, issues described here, not changed).
+Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-chain/validators/entry_box.ak`, `on-chain/lib/la_vuelta/{model,draw,utils}.ak`, how they compose with ContractsLibrary v0.2.0 (`settings_typed`, linear vesting, `authorization`, `withdraw_zero`), the transaction builders in `off-chain/src/contract.ts`, and the backend in `frontend/server/api.ts`. Line numbers below refer to the files at the commit that last edited this document.
 
 ## Threat model
 
@@ -22,7 +22,7 @@ Scope: `on-chain/validators/raffle.ak`, `on-chain/validators/tickets.ak`, `on-ch
 
 - The issuer is fully trusted for ticket supply. On-chain only checks its signature (I1). A compromised issuer key can mint any number of tickets of any week to any number of keys; the per-player cap then only limits each key, not each person.
 - Fairness of the draw (I5) needs at least one of operator and sponsor to be honest and to keep its secret private until close.
-- In the current demo backend the same server holds the issuer key, the operator key, the operator secret, the sponsor wallet and the sponsor secret. In that deployment the two-party randomness reduces to one party (see finding B1).
+- In the current demo backend the same server holds the issuer key, the operator key, the operator secret, the sponsor wallet and the sponsor secret. In that deployment the two-party randomness reduces to one party (see findings B1 and V3).
 
 ## Invariants and what they rely on
 
@@ -56,12 +56,15 @@ Also relied on throughout: the thread NFT is unique (its name is the hash of a s
 | F14 | Informational | Entry boxes are identified by shape, not by script hash | Accepted, reasoning below |
 | F15 | Low | Anyone can create a box naming any player, and the sweeper chooses which boxes go in | Accepted |
 | F16 | Low | A long sponsor secret or a full datum can make the reveal too big | Accepted |
-| B1 | High (demo trust) | The demo backend holds both secrets, the operator key and the issuer key | Open, needs a decision |
-| B2 | High | Unauthenticated cashier and merchant endpoints mint tickets for anyone | Open |
-| B3 | Medium | New-address funding lets anyone drain the backend wallet | Open |
-| B4 | Medium | Admin endpoints are open when `ADMIN_TOKEN` is unset | Open |
-| B5 | Medium | Issue batches can be minted twice after a confirmation timeout | Open |
-| B6 | Low | The draw endpoint can only pay winners it issued tickets to | Open |
+| B1 | High (demo trust) | The demo backend holds both secrets, the operator key and the issuer key | Accepted for the demo, disclosed (see V3) |
+| B2 | High | Unauthenticated cashier and merchant endpoints mint tickets for anyone | Fixed (shop PINs) |
+| B3 | Medium | New-address funding lets anyone drain the backend wallet | Mitigated (shop visits only, daily cap) |
+| B4 | Medium | Admin endpoints are open when `ADMIN_TOKEN` is unset | Fixed (localhost only without a token) |
+| B5 | Medium | Issue batches can be minted twice after a confirmation timeout | Fixed (no requeue after submit) |
+| B6 | Low | The draw endpoint can only pay winners it issued tickets to | Fixed (enterprise-address fallback) |
+| V1 | Medium | Free scans could be claimed for any shop from anywhere (sybil scans) | Mitigated (sticker token, caps); residual accepted |
+| V2 | Low | Entry-box min ada goes to whoever sweeps first | Open |
+| V3 | Medium (demo trust) | The demo server holds operator and sponsor secrets; the operator can void after the sponsor's reveal | Accepted for the demo, disclosed |
 
 ### F1. A draw could pay out a dust copy of the prize (high, fixed)
 
@@ -122,7 +125,7 @@ Tests: `raffle.reveal_after_close`, `raffle.reveal_before_close`, `raffle.reveal
 
 ### F7. A raffle can be filled up with many small entries (medium, mitigated, accepted)
 
-Entries live in one datum, and every Enter or sweep rewrites it, so the number of distinct players per raffle is capped by the 16,384-byte transaction size. Once a raffle is full nobody new can enter, so an attacker with enough keys holding one ticket each can close a raffle to everyone else. With the current backend, tickets and addresses are cheap (B2, B3).
+Entries live in one datum, and every Enter or sweep rewrites it, so the number of distinct players per raffle is capped by the 16,384-byte transaction size. Once a raffle is full nobody new can enter, so an attacker with enough keys holding one ticket each can close a raffle to everyone else. Addresses are free, and tickets are limited only by the backend's rules (B2, B3, V1).
 
 Second round: with the scripts published as reference scripts, the measured ceiling is **493 distinct players** (it was about 250 with inline scripts), and entry boxes let the operator sweep many players at once instead of each player contending for the state. The attack still works, it just needs about twice as many keys. Remaining options: a minimum entry size, or the one-UTxO-per-entry design from the spec's limitations.
 
@@ -177,31 +180,51 @@ Reveal carries the whole datum plus the secret. Measured at 493 players, the rev
 
 ## Backend findings (`frontend/server/api.ts`)
 
-Not changed in this review (another person is editing `frontend/`). These matter because the on-chain code trusts the issuer for ticket supply.
+These matter because the on-chain code trusts the issuer for ticket supply. B1 to B6 were found in the first round (when the backend was being edited by someone else) and fixed since; each status below was rechecked against the code on 2026-12-12.
 
-### B1. The demo backend holds both secrets, the operator key and the issuer key (high for the demo's trust story, needs a decision)
+### B1. The demo backend holds both secrets, the operator key and the issuer key (high for the demo's trust story, accepted and disclosed)
 
-`POST /api/admin/open` generates both the operator secret and the sponsor secret, writes both to `off-chain/.secrets/`, and signs with both the backend wallet and the sponsor wallet (`SPONSOR_MNEMONIC`). The same backend key is the ticket issuer and the operator. So in this deployment one machine knows both secrets while entries are open, and can mint tickets to fresh keys and enter them at the last moment to steer the result. The two-party randomness in the spec only holds when the sponsor generates and keeps its own secret. This is fine for a demo if it is said plainly; it should not be presented as trustless.
+Draw secrets are not written anywhere: the operator's and the demo sponsor's per-raffle secrets are derived as `HMAC(RAFFLE_SECRET or SPONSOR_SECRET, close time | label)` (`masterSecret` and `deriveSecret`, `frontend/server/api.ts:140-147`), so a restart or a host with no disk loses nothing. Both master secrets live in the same server environment. `POST /api/admin/open` derives both secrets and signs with both the backend wallet and the sponsor wallet (`api.ts:853-866`), and `settle` derives and reveals the sponsor's secret itself (`api.ts:358-365`). The same backend key is the ticket issuer and the operator. So in this deployment one machine can know both secrets while entries are open, and could mint tickets to fresh keys and enter them at the last moment to steer the result. The two-party randomness in the spec only holds when a real sponsor generates and keeps its own secret and signs with its own wallet. See V3, and the trust model in the README.
 
-### B2. Unauthenticated cashier and merchant endpoints mint tickets for anyone (high)
+### B2. Unauthenticated cashier and merchant endpoints mint tickets for anyone (high, fixed)
 
-`POST /api/cashier/code` has no authentication: anyone can create a purchase code for any shop (up to 10 tickets) and redeem it with `POST /api/purchase`, as often as they like. `POST /api/merchant/award` likewise gives up to 10 tickets to any address with no authentication. Together with free addresses, ticket supply is effectively unlimited, which undoes the anti-cheat rules the issuer is trusted to enforce. Needs shop or cashier authentication (a per-shop secret, or a signed session) and rate limits.
+Fixed: every cashier and merchant endpoint now needs the shop's staff PIN (`SHOP_PINS="slug:pin,..."`, header `x-shop-pin`; `shopAuthorized`, `api.ts:526-529`). Creating a purchase code (`api.ts:607-610`), polling it (`api.ts:623`), awarding tickets (`api.ts:811-814`) and the other merchant endpoints (`api.ts:799`, `825`, `835`) check it. A shop with no PIN configured can't use them at all. Guessing a live 6-digit code is capped per IP (see V1).
 
-### B3. New-address funding lets anyone drain the backend wallet (medium)
+### B3. New-address funding lets anyone drain the backend wallet (medium, mitigated)
 
-`enqueue` sends 5 ada with the first tickets to any address the backend has not seen. Addresses are free to generate and a free scan needs only a shop slug, so a script can drain the backend wallet at 5 ada per call. Fund only after a real purchase, or cap new-player funding per shop per day.
+Fixed as suggested: `enqueue` (`api.ts:249-265`) funds a new address (3 ada) only on its first real shop visit (a scan or a purchase), and at most `FUND_DAILY_CAP` new players a day (default 50, `api.ts:246`). The worst case is 150 ada a day. Scans now also need the sticker token and are capped per shop (V1).
 
-### B4. Admin endpoints are open when `ADMIN_TOKEN` is unset (medium)
+### B4. Admin endpoints are open when `ADMIN_TOKEN` is unset (medium, fixed)
 
-`/api/admin/open` and `/api/admin/draw` only check the token if the environment variable is set. Without it, anyone can open raffles that spend the backend and sponsor wallets, or trigger draws. Fail closed when the token is missing.
+Fixed: `adminAuthorized` (`api.ts:532-535`) requires `ADMIN_TOKEN` when it is set; when it is not, only a request from the machine itself is accepted (loopback socket address and no `X-Forwarded-For`, `fromLocalhost`, `api.ts:477-480`), so a hosted server without a token fails closed. The hosted blueprint (`render.yaml`) sets `ADMIN_TOKEN`.
 
-### B5. Issue batches can be minted twice after a confirmation timeout (medium)
+### B5. Issue batches can be minted twice after a confirmation timeout (medium, fixed)
 
-`flush` submits a batch, then waits up to about three minutes for confirmation. If that wait times out (or the provider errors), the batch is put back in the queue and minted again, even though the first transaction may still land. Requeue only if the submit itself failed, or check the chain for the first transaction before re-issuing. The queue is also in memory only, so a restart loses pending tickets.
+Fixed: `flush` (`api.ts:199-234`) requeues a batch only if it failed before `submit()`. Once submitted, a batch is recorded and never re-issued, even if confirmation times out (`api.ts:220-229`). Residual: the queue of not-yet-submitted issues is in memory, so a restart loses those few seconds of pending tickets.
 
-### B6. The draw endpoint can only pay winners it issued tickets to (low)
+### B6. The draw endpoint can only pay winners it issued tickets to (low, fixed)
 
-`/api/admin/draw` looks up the winner's address in the last 2,000 issue records. A winner who received tickets by transfer, or whose record has aged out, makes the draw throw, and the raffle can only be voided after the deadline. Fall back to the enterprise address of the winner's key hash, which the validator accepts.
+Fixed: `settle` pays the winner at the address it issued to when it knows it, and otherwise at the enterprise address of the winner's key hash, which the validator accepts (`api.ts:366-374`).
+
+### V1. Free scans could be claimed for any shop from anywhere (medium, mitigated)
+
+`POST /api/scan` used to accept any shop slug from anyone, so a script with many fresh addresses could collect one free ticket per shop per address per day without visiting a shop (sybil scans), and the rate limit keyed on the first `X-Forwarded-For` value, which the client controls.
+
+Mitigations (2026-12-12):
+- Sticker token: each shop's QR is `/?local=<slug>&t=<token>`, where the token is the first 10 base32 characters of `HMAC(key, "sticker|" + slug)` and the key is `SHOP_TOKEN_SECRET`, or derived from `RAFFLE_SECRET` when that is unset (`stickerKey`, `stickerToken`, `stickerTokenValid`, `api.ts:157-179`). `/api/scan` refuses a missing or wrong token (`api.ts:583-604`). Admins get every shop's link from `GET /api/admin/sticker-links` to print stickers. For local testing, `/api/config` hands the tokens only to requests from the server's own machine.
+- Per-shop daily cap: at most `SHOP_DAILY_SCAN_CAP` free scan tickets per shop per day (default 300, `scansToday`, `api.ts:509-516`).
+- Cashier codes: at most `CODE_FAILS_PER_HOUR` wrong codes per IP per hour (default 10, `api.ts:493-505`), so the 6-digit codes can't be brute-forced.
+- Client IP: rate limits read `X-Forwarded-For` only when `TRUST_PROXY=1` (set in `render.yaml`) and then take its last hop, the one the proxy itself added; otherwise they use the socket address (`clientIp`, `api.ts:467-474`).
+
+Residual, accepted for the pilot: the token is static, so anyone with a photo of a sticker can still scan that shop from home with many addresses, up to the shop's daily cap (and only one ticket per address per shop per day, with funding capped by B3). Per-IP limits also don't stop a botnet. The real fix is a code that changes: a rotating QR on a shop screen, or a cashier confirmation for free scans as well as for purchases.
+
+### V2. Entry-box min ada goes to whoever sweeps first (low, open)
+
+An entry box holds the player's tickets plus about 1.5 ada of min ada, paid by the player. `EnterBatch` credits the tickets to the right player, but the transaction does not say where the boxes' ada goes, so whoever sweeps first (normally the backend, but anyone can build a valid sweep) keeps it. See also F15 and the measured costs below. Fix: have the sweep return each box's ada to its player, or have the backend fund the boxes. Being fixed in a separate on-chain change; open until that is deployed.
+
+### V3. One server holds both draw secrets, and the operator can void after the sponsor's reveal (medium for the demo's trust story, accepted and disclosed)
+
+In the demo, the same server holds `RAFFLE_SECRET` and `SPONSOR_SECRET` (B1), so the commit-reveal is only two-party when a real sponsor commits and reveals with its own secret and signs with its own wallet. Separately, even with a real sponsor, the operator reveals last: after the sponsor's on-chain reveal it can compute the winner and choose not to draw, then Void after the reveal deadline (F6). There is no operator bond. The outcome of such a void is that the prize returns to the sponsor, so the operator gains nothing directly, but it can veto a winner and players lose that week's entries. Production fixes: an operator bond that is lost on a void with entries, and letting anyone draw after the deadline once both secrets are known, or a randomness beacon.
 
 ## Off-chain builders (`off-chain/src/contract.ts`)
 
@@ -219,7 +242,9 @@ Not changed in this review (another person is editing `frontend/`). These matter
 
 - Fairness assumes operator and sponsor do not collude and keep their secrets until close. A randomness oracle would remove that assumption.
 - The operator can still veto a winner after the sponsor's reveal by not drawing (F6). Players then lose that week's tickets.
-- Ticket supply is only as good as the issuer and the backend's anti-cheat rules (B2, B3).
+- Ticket supply is only as good as the issuer and the backend's anti-cheat rules (B2, B3, V1). A photographed sticker can still be scanned from home, up to the shop's daily cap (V1).
+- In the demo one server holds both draw secrets, and the operator can void after seeing the sponsor's reveal (B1, V3).
+- Entry-box min ada goes to whoever sweeps first (V2).
 - The preprod deployment from commit `a15b37f` uses the old raffle validator. Both review rounds change the raffle hash, so the new validator needs a new deployment and the old raffles should be retired (F5 residual). The tickets hash is unchanged; `entry_box` is new.
 - Junk UTxOs sent to the raffle address without a thread NFT can never be spent. That only costs whoever sent them.
 - No external audit, no formal verification, and the devnet integration test covers only the happy path (plus the cap and the measurement run).
