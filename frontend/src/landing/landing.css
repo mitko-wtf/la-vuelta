@@ -327,3 +327,142 @@ figcaption{font-size:var(--lv-text-sm);color:var(--lv-ink-soft);font-weight:500}
 .legal{padding:24px 4px 0;font-size:var(--lv-text-sm);color:var(--lv-ink-soft)}
 .legal p{margin:0 0 6px}
 .legal b{color:var(--lv-ink);font-weight:600}
+
+/* ==========================================================================
+   Site pages (blog, guide, features, pricing, team, who it's for), added
+   13 Dec 2026. Same tokens and components as the landing; these rules add
+   the menu, page heroes, article prose, tables and a few card layouts.
+   ========================================================================== */
+
+/* Nav: page links from 1120px, a menu below that */
+@media (min-width:1000px) and (max-width:1119px){.nav-links{display:none}}
+.nav-links a[aria-current="page"]{color:var(--lv-ink);background:var(--lv-sol-soft)}
+.menu{position:static}
+.menu summary{list-style:none;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-radius:10px;background:var(--lv-white);border:var(--lv-hairline);font-weight:600;font-size:var(--lv-text-sm);color:var(--lv-ink);cursor:pointer}
+.menu summary::-webkit-details-marker{display:none}
+.menu summary .ic{width:20px;height:20px}
+.menu-panel{position:absolute;right:16px;top:calc(100% + 2px);width:min(320px,calc(100vw - 32px));background:var(--lv-white);border:var(--lv-hairline);border-radius:var(--lv-radius-lg);box-shadow:var(--lv-shadow-float);padding:8px;z-index:60}
+.menu-panel ul{display:flex;flex-direction:column}
+.menu-panel a{display:flex;align-items:center;min-height:48px;padding:0 14px;border-radius:10px;color:var(--lv-ink);text-decoration:none;font-weight:500}
+.menu-panel a:hover{background:var(--lv-niebla)}
+.menu-panel a[aria-current="page"]{background:var(--lv-sol-soft)}
+.menu-panel .lang{margin:8px 6px 4px}
+.menu-lang{display:none}
+@media (min-width:1120px){.menu{display:none}}
+@media (max-width:559px){
+  .nav-right > .lang{display:none}
+  .menu-lang{display:flex}
+  .menu summary span{display:none}
+  .menu summary{padding:0 11px}
+}
+
+/* Page hero */
+.page-hero{padding:40px 0 56px}
+@media (min-width:720px){.page-hero{padding:64px 0 72px}}
+.page-hero h1{font-size:var(--lv-text-3xl);letter-spacing:-.045em;line-height:1.04;max-width:18ch;margin-bottom:18px}
+.page-hero .lead{margin-bottom:28px}
+.page-hero .btn-row .btn{flex:1 1 220px}
+@media (min-width:560px){.page-hero .btn-row .btn{flex:0 0 auto}}
+.crumbs{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:var(--lv-text-sm);color:var(--lv-ink-soft);margin-bottom:18px}
+.crumbs a{color:var(--lv-ink-soft)}
+.crumbs li+li::before{content:"/";margin-right:6px;color:#A9ACBA}
+
+/* Article prose */
+.article{max-width:740px}
+.byline{display:flex;align-items:center;gap:12px;margin:8px 0 0;font-size:var(--lv-text-sm);color:var(--lv-ink-soft)}
+.byline b{color:var(--lv-ink);font-weight:600}
+.avatar{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--lv-surface-dark);color:var(--lv-sol);font-weight:600;letter-spacing:-.02em;font-size:1rem}
+.avatar.lg{width:88px;height:88px;font-size:1.9rem}
+.prose{max-width:740px}
+.prose h2{font-size:clamp(1.5rem,1.3rem + 1vw,1.95rem);margin:48px 0 14px;line-height:1.15}
+.prose h3{margin:28px 0 8px}
+.prose p,.prose li{color:#3A3E57}
+.prose a{font-weight:500}
+.prose ul.list,.prose ol.list{margin:0 0 1.2em;padding-left:1.3em}
+.prose ul.list{list-style:disc}
+.prose ol.list{list-style:decimal}
+.prose .list li{margin:0 0 .5em;padding-left:.2em}
+.prose .list li::marker{color:var(--lv-sol-deep)}
+.answer{background:var(--lv-white);border:var(--lv-hairline);border-left:4px solid var(--lv-sol);border-radius:var(--lv-radius-md);padding:16px 18px;color:var(--lv-ink)!important;font-size:var(--lv-text-lg);line-height:1.5}
+.note{display:flex;gap:12px;align-items:flex-start;background:var(--lv-azul-soft);color:#1B3E66;border-radius:var(--lv-radius-md);padding:14px 16px;font-size:var(--lv-text-md);line-height:1.5;margin:0 0 1.2em}
+.note .ic{color:var(--lv-azul);margin-top:2px}
+.note p{margin:0;color:inherit}
+.tbl-wrap{overflow-x:auto;margin:0 0 1.4em;border:var(--lv-hairline);border-radius:var(--lv-radius-md);background:var(--lv-white)}
+.tbl{width:100%;border-collapse:collapse;font-size:var(--lv-text-md);min-width:480px}
+.tbl th,.tbl td{text-align:left;padding:12px 14px;border-bottom:var(--lv-hairline);vertical-align:top;line-height:1.45}
+.tbl th{font-weight:600;color:var(--lv-ink);background:var(--lv-niebla);font-size:var(--lv-text-sm)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl td{color:#3A3E57}
+.tbl td:first-child{font-weight:500;color:var(--lv-ink)}
+.prose .faq{margin-top:8px}
+.updated{font-size:var(--lv-text-sm);color:var(--lv-ink-soft)}
+
+/* Two-column page body with side card */
+.page-grid{display:grid;gap:40px;align-items:start;grid-template-columns:minmax(0,1fr)}
+.article,.prose{min-width:0}
+@media (min-width:1000px){.page-grid{grid-template-columns:minmax(0,1fr) 320px;gap:56px}}
+.side{display:flex;flex-direction:column;gap:16px}
+@media (min-width:1000px){.side{position:sticky;top:96px}}
+.side-card h3{font-size:1.15rem}
+.side-card p{color:#3A3E57;font-size:var(--lv-text-md)}
+.side-card .btn{width:100%}
+.side-links{display:flex;flex-direction:column;gap:4px;margin:0}
+.side-links a{display:flex;align-items:center;gap:8px;min-height:44px;font-weight:500;text-decoration:none;color:var(--lv-ink);line-height:1.35}
+.side-links a:hover{color:var(--lv-azul)}
+.side-links .ic{width:18px;height:18px;color:var(--lv-azul)}
+
+/* Card grids */
+.grid-2,.grid-3{display:grid;gap:16px}
+@media (min-width:760px){.grid-2{grid-template-columns:1fr 1fr}}
+@media (min-width:860px){.grid-3{grid-template-columns:repeat(3,1fr)}}
+.post-card{display:flex;flex-direction:column;gap:10px;text-decoration:none;color:inherit;transition:box-shadow var(--lv-dur-base),transform var(--lv-dur-fast)}
+.post-card:hover{box-shadow:var(--lv-shadow-float)}
+.post-card h2,.post-card h3{font-size:1.3rem;margin:4px 0 0;line-height:1.25}
+.post-card p{margin:0;color:#3A3E57}
+.post-card .meta{font-size:var(--lv-text-sm);color:var(--lv-ink-soft)}
+.post-card .link-arrow{margin-top:auto;padding-top:8px}
+.tag-row{display:flex;flex-wrap:wrap;gap:6px}
+.icp{display:flex;flex-direction:column;gap:14px}
+.icp h2{font-size:1.5rem;margin:0}
+.icp h3{font-size:1rem;margin:6px 0 0;color:var(--lv-accent-text);letter-spacing:0}
+.icp p{margin:0;color:#3A3E57}
+.icp .ticks{margin:0}
+.icp .btn{margin-top:auto;align-self:flex-start}
+.price{display:flex;flex-direction:column;gap:12px}
+.price h2{font-size:1.4rem;margin:0}
+.price .amount{font-size:var(--lv-text-kpi);font-weight:700;letter-spacing:-.045em;line-height:1}
+.price .amount small{font-size:var(--lv-text-sm);font-weight:500;letter-spacing:0;color:var(--lv-ink-soft)}
+.price p{margin:0;color:#3A3E57}
+.price .ticks{margin:4px 0 8px}
+.price .btn{margin-top:auto}
+.price.featured{border:2px solid var(--lv-sol);box-shadow:var(--lv-shadow-float)}
+.price-step{border-top:var(--lv-hairline);padding-top:12px}
+.person{display:flex;flex-direction:column;gap:14px}
+.person h2{font-size:1.6rem;margin:0}
+.person .role{font-weight:600;color:var(--lv-accent-text);margin:0}
+.person p{margin:0;color:#3A3E57}
+.person ul.ticks{margin:0}
+.feature-group{margin-top:56px}
+.feature-group:first-child{margin-top:0}
+.feature-group > h2{margin-bottom:8px}
+.feature-group > .lead{margin-bottom:24px}
+.soon-pill{display:inline-block;font-size:var(--lv-text-xs);font-weight:600;padding:2px 10px;border-radius:999px;background:var(--lv-niebla);color:var(--lv-ink-soft);border:var(--lv-hairline)}
+.section-tight{padding:56px 0}
+@media (min-width:720px){.section-tight{padding:72px 0}}
+.cta-band .btn-row{margin-top:8px}
+
+/* Hero phone as a modern iPhone: thin titanium rim, black bezel, Dynamic
+   Island, iOS status bar, side buttons and home indicator. Pure CSS/SVG. */
+.phone{padding:3px;border-radius:48px;background:linear-gradient(150deg,#8E9097 0%,#4A4C53 18%,#2B2D33 45%,#3A3C43 72%,#9A9CA3 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28),0 1px 0 rgba(255,255,255,.08),0 40px 80px -30px rgba(31,35,64,.55),0 12px 24px -14px rgba(15,18,38,.45)}
+.phone .screen{position:relative;border:7px solid #07080B;border-radius:45px;padding-bottom:26px;background:var(--lv-niebla);box-shadow:0 0 0 1px rgba(0,0,0,.55)}
+.phone .island{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:31%;height:23px;border-radius:999px;background:#000;z-index:2}
+.phone .island::after{content:"";position:absolute;right:9px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#2D3550 0,#0B0E1A 70%)}
+.phone .status{display:flex;justify-content:space-between;align-items:center;min-height:39px;padding:6px 20px 0 26px;font-size:13.5px;font-weight:600;letter-spacing:-.01em;color:#000}
+.phone .status .time{min-width:56px}
+.phone .sb{width:62px;height:11px;fill:#000}
+.phone .home-ind{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:36%;height:5px;border-radius:999px;background:#111}
+.phone .hw{position:absolute;width:3px;border-radius:2px;background:linear-gradient(90deg,#6C6E75,#B4B6BC 45%,#55575E)}
+.phone .hw-action{left:-2px;top:96px;height:24px}
+.phone .hw-vol-up{left:-2px;top:136px;height:42px}
+.phone .hw-vol-down{left:-2px;top:188px;height:42px}
+.phone .hw-power{right:-2px;top:150px;height:64px}

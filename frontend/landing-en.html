@@ -100,6 +100,7 @@
   <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17h.01"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4M8.2 13.2l7.6 4"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-quote" viewBox="0 0 24 24"><path d="M9.5 7.5H6.5a2 2 0 0 0-2 2v3h5v-5ZM9.5 12.5c0 2.5-1.5 4-4 4.5M19.5 7.5h-3a2 2 0 0 0-2 2v3h5v-5ZM19.5 12.5c0 2.5-1.5 4-4 4.5"/></symbol>
 </svg>
 
@@ -109,13 +110,29 @@
   <nav class="nav wrap" aria-label="Main">
     <a class="lockup" href="#top" aria-label="La Vuelta, home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
     <ul class="nav-links">
-      <li><a href="#how-it-works">How it works</a></li>
-      <li><a href="#fair-draw">Fair draw</a></li>
-      <li><a href="#shops">For shops</a></li>
-      <li><a href="#brands">For brands</a></li>
-      <li><a href="#faq">FAQ</a></li>
+      <li><a href="/en/features">Features</a></li>
+      <li><a href="/en/who-its-for">Who it's for</a></li>
+      <li><a href="/en/pricing">Pricing</a></li>
+      <li><a href="/en/shop-guide">Shop guide</a></li>
+      <li><a href="/en/blog">Blog</a></li>
+      <li><a href="/en/team">Team</a></li>
     </ul>
     <div class="nav-right">
+      <details class="menu">
+        <summary aria-label="Menu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></summary>
+        <div class="menu-panel">
+          <ul>
+          <li><a href="/landing-en.html" aria-current="page">Home</a></li>
+          <li><a href="/en/features">Features</a></li>
+          <li><a href="/en/who-its-for">Who it's for</a></li>
+          <li><a href="/en/pricing">Pricing</a></li>
+          <li><a href="/en/shop-guide">Shop guide</a></li>
+          <li><a href="/en/blog">Blog</a></li>
+          <li><a href="/en/team">Team</a></li>
+          </ul>
+          <div class="menu-lang"><div class="lang" aria-label="Language"><a href="/landing.html" lang="es-AR" hreflang="es-AR" title="Español">ES</a><a href="/landing-en.html" aria-current="true" lang="en" hreflang="en">EN</a></div></div>
+        </div>
+      </details>
       <div class="lang" aria-label="Language"><a href="/landing.html" lang="es-AR" hreflang="es-AR" title="Español">ES</a><a href="/landing-en.html" aria-current="true" lang="en" hreflang="en">EN</a></div>
       <a class="btn btn-primary btn-sm nav-cta" href="/?app=1">Play now</a>
     </div>
@@ -153,8 +170,10 @@
       </div>
 
       <div class="phone">
+        <i class="hw hw-action"></i><i class="hw hw-vol-up"></i><i class="hw hw-vol-down"></i><i class="hw hw-power"></i>
         <div class="screen">
-          <div class="status"><span>9:41</span><span>Villa del Parque</span></div>
+          <div class="island"></div>
+          <div class="status"><span class="time">9:41</span><svg class="sb" viewBox="0 0 68 12" aria-hidden="true"><rect x="0" y="8" width="3" height="4" rx=".8"/><rect x="4.5" y="6" width="3" height="6" rx=".8"/><rect x="9" y="3.5" width="3" height="8.5" rx=".8"/><rect x="13.5" y="1" width="3" height="11" rx=".8"/><path d="M30 11.6l2.3-2.5a3.3 3.3 0 0 0-4.6 0Z"/><path d="M25.7 7a6.1 6.1 0 0 1 8.6 0l-1.3 1.4a4.2 4.2 0 0 0-6 0Z"/><path d="M23.4 4.6a9.4 9.4 0 0 1 13.2 0l-1.3 1.4a7.5 7.5 0 0 0-10.6 0Z"/><rect x="42.5" y=".8" width="22" height="10.4" rx="3.2" fill="none" stroke="currentColor" stroke-opacity=".38"/><rect x="44.5" y="2.8" width="15" height="6.4" rx="1.7"/><path d="M66 4.2v3.6a1.8 1.8 0 0 0 0-3.6Z" fill-opacity=".45"/></svg></div>
           <div class="ph-head">
             <div class="hi">Hi,<b>Sofi</b></div>
             <div class="av">S</div>
@@ -176,6 +195,7 @@
               <div class="mt-stub"><svg class="mark" viewBox="0 0 64 64"><use href="#lvd-mark"/></svg><b>+1</b></div>
             </div>
           </div>
+          <div class="home-ind"></div>
         </div>
       </div>
 
@@ -588,6 +608,13 @@
       </div>
       <ul class="foot-links">
         <li><a href="/?app=1">Play (in Spanish)</a></li>
+        <li><a href="/en/features">Features</a></li>
+        <li><a href="/en/who-its-for">Who it's for</a></li>
+        <li><a href="/en/pricing">Pricing</a></li>
+        <li><a href="/en/shop-guide">Shop guide</a></li>
+        <li><a href="/en/blog">Blog</a></li>
+        <li><a href="/en/team">Team</a></li>
+        <li><a href="/verificar.html">Check a draw</a></li>
         <li><a href="#comercio-form" data-scroll-to="comercio-form">Add your shop</a></li>
         <li><a href="#vecino-form" data-scroll-to="vecino-form">Contact</a></li>
       </ul>

@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F5F2">
+<title>Funciones: app para vecinos, panel y sorteos | La Vuelta</title>
+<meta name="description" content="Qué hace La Vuelta: tickets gratis en cada comercio, rutas de barrio, panel para comercios, sorteos con premio de sponsors y una página para verificar cada sorteo.">
+<link rel="canonical" href="https://lavuelta.xyz/funciones">
+<link rel="alternate" hreflang="es-AR" href="https://lavuelta.xyz/funciones">
+<link rel="alternate" hreflang="en" href="https://lavuelta.xyz/en/features">
+<link rel="alternate" hreflang="x-default" href="https://lavuelta.xyz/funciones">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="es_AR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:site_name" content="La Vuelta">
+<meta property="og:url" content="https://lavuelta.xyz/funciones">
+<meta property="og:title" content="Funciones: app para vecinos, panel y sorteos | La Vuelta">
+<meta property="og:description" content="Qué hace La Vuelta: tickets gratis en cada comercio, rutas de barrio, panel para comercios, sorteos con premio de sponsors y una página para verificar cada sorteo.">
+<meta name="twitter:card" content="summary">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231F2340'/%3E%3Ccircle cx='32' cy='32' r='17' fill='%23FFC629'/%3E%3Cellipse cx='32' cy='32' rx='27' ry='8' fill='none' stroke='%23fff' stroke-width='2.4' transform='rotate(-20 32 32)'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/src/landing/landing.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Inicio",
+      "item": "https://lavuelta.xyz/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Funciones",
+      "item": "https://lavuelta.xyz/funciones"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "Funciones: app para vecinos, panel y sorteos | La Vuelta",
+  "description": "Qué hace La Vuelta: tickets gratis en cada comercio, rutas de barrio, panel para comercios, sorteos con premio de sponsors y una página para verificar cada sorteo.",
+  "url": "https://lavuelta.xyz/funciones",
+  "inLanguage": "es-AR",
+  "publisher": {
+    "@type": "Organization",
+    "@id": "https://lavuelta.xyz/#org",
+    "name": "La Vuelta",
+    "url": "https://lavuelta.xyz/"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "¿Los vecinos tienen que descargar una app?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Escanean el QR de la vidriera con la cámara y La Vuelta se abre en el navegador. Entran con su WhatsApp o su email, sin contraseña nueva."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Hace falta saber de cripto para jugar?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Nadie necesita una billetera cripto, frases secretas ni pagar comisiones. La red pública se usa para que el sorteo se pueda comprobar, y solo la ve quien quiere mirarla."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Qué impide que alguien junte tickets haciendo trampa?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "El escaneo gratis necesita el código del sticker del comercio y vale una vez por día por comercio. Cada comercio tiene un tope diario, los tickets extra por compra solo salen con un código de un solo uso de la caja, y nadie puede poner más de 50 tickets en un mismo sorteo."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿En qué parte tengo que confiar en La Vuelta?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "En quién recibe tickets: eso lo decide nuestro servidor aplicando las reglas de arriba. La cuenta del ganador y el pago del premio, en cambio, los puede comprobar cualquiera con datos públicos."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Ya funciona la tarjeta en Apple Wallet o Google Wallet?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Todavía no. Está en camino. Hoy La Vuelta funciona en el navegador del celular y eso alcanza para jugar."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="lvd-orb" cx=".34" cy=".3" r=".78">
+      <stop offset="0" stop-color="#FFF7DA"/><stop offset=".22" stop-color="#FFE07A"/><stop offset=".52" stop-color="#FFC629"/><stop offset=".82" stop-color="#F2A900"/><stop offset="1" stop-color="#D98C00"/>
+    </radialGradient>
+    <clipPath id="lvd-front" clipPathUnits="userSpaceOnUse"><rect x="-10" y="32" width="84" height="40"/></clipPath>
+  </defs>
+  <symbol id="lvd-mark" viewBox="0 0 64 64">
+    <g transform="rotate(-20 32 32)"><ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-ring,#1F2340)" stroke-width="2.4"/></g>
+    <circle cx="32" cy="32" r="19.5" style="fill:var(--m-orb,url(#lvd-orb))"/>
+    <ellipse cx="25.5" cy="23" rx="8.5" ry="4.6" transform="rotate(-32 25.5 23)" fill="#FFFFFF" style="opacity:var(--m-gloss,.6)"/>
+    <g transform="rotate(-20 32 32)" clip-path="url(#lvd-front)">
+      <ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-gap,#FFFFFF)" stroke-width="5.6"/>
+      <ellipse cx="32" cy="32" rx="29.5" ry="9" fill="none" style="stroke:var(--m-ring,#1F2340)" stroke-width="2.4"/>
+      <circle cx="49" cy="39.3" r="3.6" style="fill:var(--m-dot,#1F2340);stroke:var(--m-gap,#FFFFFF)" stroke-width="1.6"/>
+    </g>
+  </symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h15A1.5 1.5 0 0 1 21 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5V14a2 2 0 0 0 0-4Z"/><path d="M15 6.5v11" stroke-dasharray="1.6 2.2"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8"/></symbol>
+  <symbol id="i-draw" viewBox="0 0 24 24"><circle cx="12" cy="11" r="7"/><path d="M9 21h6M12 18v3"/><circle cx="10" cy="12" r="1.6"/><circle cx="14.2" cy="9.4" r="1.6"/></symbol>
+  <symbol id="i-shop" viewBox="0 0 24 24"><path d="M4 9.5V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9.5M3 9.5l1.6-5h14.8l1.6 5M3 9.5a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M10 20v-5h4v5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 3l2.2 1.6 2.7-.1.8 2.6 2.2 1.6-.9 2.6.9 2.6-2.2 1.6-.8 2.6-2.7-.1L12 21l-2.2-1.6-2.7.1-.8-2.6-2.2-1.6.9-2.6-.9-2.6 2.2-1.6.8-2.6 2.7.1Z"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7M12 8v12M12 8S10.5 4 8 4a2 2 0 0 0 0 4M12 8s1.5-4 4-4a2 2 0 0 1 0 4"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="i-nodownload" viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/><path d="M4 4l16 16"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.3"/><path d="M2.8 19.5a6.2 6.2 0 0 1 12.4 0"/><path d="M15.5 5.4a3.3 3.3 0 0 1 0 6.3M17.5 14a6.2 6.2 0 0 1 3.7 5.5"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17M7 15h3"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 3v9M12 12l-3.5-3.5M12 12l3.5-3.5"/><path d="M4.5 14.5h4l1.5 2h4l1.5-2h4V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19Z"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21a6.5 6.5 0 0 0 6.5-6.5c0-4-3.5-6-4-10.5-2.5 1.5-4 4-4 6.5-1-1-1.5-2-1.5-3C7 9.5 5.5 12 5.5 14.5A6.5 6.5 0 0 0 12 21Z"/></symbol>
+  <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17h.01"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4M8.2 13.2l7.6 4"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M9.5 7.5H6.5a2 2 0 0 0-2 2v3h5v-5ZM9.5 12.5c0 2.5-1.5 4-4 4.5M19.5 7.5h-3a2 2 0 0 0-2 2v3h5v-5ZM19.5 12.5c0 2.5-1.5 4-4 4.5"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Saltar al contenido</a>
+
+<header class="nav-wrap">
+  <nav class="nav wrap" aria-label="Principal">
+    <a class="lockup" href="/landing.html" aria-label="La Vuelta, inicio"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
+    <ul class="nav-links">
+      <li><a href="/funciones" aria-current="page">Funciones</a></li>
+      <li><a href="/para-quien">Para quién</a></li>
+      <li><a href="/precios">Precios</a></li>
+      <li><a href="/guia-comercios">Guía</a></li>
+      <li><a href="/blog">Blog</a></li>
+      <li><a href="/equipo">Equipo</a></li>
+    </ul>
+    <div class="nav-right">
+      <details class="menu">
+        <summary aria-label="Menú"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menú</span></summary>
+        <div class="menu-panel">
+          <ul>
+          <li><a href="/landing.html">Inicio</a></li>
+          <li><a href="/funciones" aria-current="page">Funciones</a></li>
+          <li><a href="/para-quien">Para quién</a></li>
+          <li><a href="/precios">Precios</a></li>
+          <li><a href="/guia-comercios">Guía para comercios</a></li>
+          <li><a href="/blog">Blog</a></li>
+          <li><a href="/equipo">Equipo</a></li>
+          </ul>
+          <div class="menu-lang"><div class="lang" aria-label="Idioma"><a href="/funciones" aria-current="true" lang="es-AR" hreflang="es-AR">ES</a><a href="/en/features" lang="en" hreflang="en" title="English">EN</a></div></div>
+        </div>
+      </details>
+      <div class="lang" aria-label="Idioma"><a href="/funciones" aria-current="true" lang="es-AR" hreflang="es-AR">ES</a><a href="/en/features" lang="en" hreflang="en" title="English">EN</a></div>
+      <a class="btn btn-primary btn-sm nav-cta" href="/?app=1">Quiero jugar</a>
+    </div>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="page-hero">
+  <div class="wrap">
+    <ol class="crumbs" aria-label="Migas de pan"><li><a href="/landing.html">Inicio</a></li><li aria-current="page">Funciones</li></ol>
+    <p class="eyebrow">Funciones</p>
+    <h1>Todo lo que hace La Vuelta, sin vueltas</h1>
+    <p class="lead">Una app web para los vecinos, un panel para los comercios, sorteos con premios de marcas y una página para comprobar cada sorteo. Esto es lo que ya está hecho y funcionando en la red de prueba.</p>
+    <div class="btn-row">
+      <a class="btn btn-primary" href="/?app=1">Quiero jugar <svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      <a class="btn btn-secondary" href="/comercio?demo=1">Ver el panel de ejemplo</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section-white" aria-labelledby="f-player">
+  <div class="wrap">
+    <div class="feature-group">
+      <p class="kicker">Para vecinos</p>
+      <h2 id="f-player">¿Qué puede hacer un vecino en la app?</h2>
+      <p class="lead">Escanear, sumar tickets y elegir en qué sorteo jugar. Se abre desde el QR de la vidriera, sin descargar nada, y entrás con tu WhatsApp o tu email.</p>
+      <div class="features">
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-scan"/></svg></span><div><h3>Un ticket gratis por comercio, todos los días</h3><p>Escaneás el sticker y sumás un ticket por día en cada comercio, sin obligación de compra.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg></span><div><h3>Tickets extra si comprás</h3><p>Después de una compra, la caja te muestra un código o un QR de un solo uso. Lo escaneás y sumás más tickets.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg></span><div><h3>La ruta de la semana</h3><p>Pasá por 5 comercios distintos en la semana y ganás tickets de bonus. Tus sellos y tus rutas no se borran.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span><div><h3>Racha diaria</h3><p>Entrá cada día y sumás un ticket. El séptimo día seguido te llevás 3.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg></span><div><h3>Comercio del día</h3><p>Un comercio distinto cada día donde escanear vale doble.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg></span><div><h3>La pregunta del barrio</h3><p>Una pregunta por día sobre el barrio. Si la sabés, sumás.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg></span><div><h3>Invitá a un vecino</h3><p>Cuando tu amigo escanea en su primer comercio, los dos suman 2 tickets.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><div><h3>Vinimos juntos</h3><p>Si escanean el mismo comercio con 10 minutos de diferencia, suman uno más cada uno.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg></span><div><h3>Elegís tu sorteo</h3><p>Ves cuántos tickets hay en cada sorteo y tus chances en vivo, por ejemplo "1 en 42". Hasta 50 tickets por persona en cada sorteo.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg></span><div><h3>Tickets de una semana</h3><p>Los tickets se usan en la semana, así cada jueves arranca parejo. Lo que juntaste en sellos queda.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg></span><div><h3>Una imagen para tus historias</h3><p>Compartís tu chance o tu ruta con una imagen lista para Instagram o WhatsApp.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg></span><div><h3>Tarjeta en Apple Wallet y Google Wallet <span class="soon-pill">Próximamente</span></h3><p>Todavía no está. Hoy todo funciona en el navegador del celular.</p></div></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="f-shop">
+  <div class="wrap">
+    <div class="feature-group">
+      <p class="kicker">Para comercios</p>
+      <h2 id="f-shop">¿Qué ve un comercio en su panel?</h2>
+      <p class="lead">Un panel simple en el celular: quién vino, quién volvió y herramientas para traer más gente en los días flojos. Podés probar el <a href="/comercio?demo=1">panel de ejemplo</a>.</p>
+      <div class="features">
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg></span><div><h3>Visitas por día</h3><p>Escaneos de cada día y de la semana, con tu mejor día y el más flojo.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><div><h3>Nuevos y los que vuelven</h3><p>Cuántos vecinos vinieron por primera vez y cuántos volvieron, más tus seguidores.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg></span><div><h3>Avisos a tus seguidores</h3><p>Mandás un mensaje corto, de hasta 140 caracteres, a los vecinos que te siguen. Por ejemplo: "Hoy de 18 a 20, tickets dobles".</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg></span><div><h3>Códigos de caja</h3><p>Tocás un botón y aparece un código de un solo uso para dar tickets extra después de una compra.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-scan"/></svg></span><div><h3>Tus QR</h3><p>El sticker de la vidriera y los QR para la mesa o la caja, listos para imprimir.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg></span><div><h3>Campañas y sorteos</h3><p>Las rutas y campañas en las que estás y los sorteos de la semana.</p></div></article>
+        <article class="feature"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg></span><div><h3>Invitá a otro comercio</h3><p>Si un comercio se suma con tu link, sos comercio del día con tickets dobles durante 7 días.</p></div></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-white" aria-labelledby="f-sponsor">
+  <div class="wrap">
+    <div class="feature-group">
+      <p class="kicker">Para marcas</p>
+      <h2 id="f-sponsor">¿Cómo funcionan los sorteos de los sponsors?</h2>
+      <p class="lead">Una marca o un comercio pone un premio y los vecinos eligen si meter sus tickets ahí. El premio queda guardado antes del sorteo y va directo al ganador.</p>
+      <div class="grid-3">
+        <article class="card step"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span><h3>Premio guardado</h3><p>El premio se bloquea cuando abre el sorteo. No depende de que alguien se acuerde de mandarlo.</p></article>
+        <article class="card step"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg></span><h3>Entradas a la vista</h3><p>Cuántos tickets entraron y de cuántas personas es público. La marca no depende de un informe nuestro.</p></article>
+        <article class="card step"><span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg></span><h3>Rutas con tu nombre</h3><p>Una marca puede ponerle nombre a una ruta de comercios, como "la vuelta del vermut".</p></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="f-verify">
+  <div class="wrap">
+    <div class="feature-group">
+      <p class="kicker">Sorteo transparente</p>
+      <h2 id="f-verify">¿Cómo se comprueba que un sorteo fue limpio?</h2>
+      <p class="lead">Con la página de verificación: cualquiera vuelve a hacer la cuenta del ganador con datos públicos y llega al mismo resultado.</p>
+      <ul class="ticks">
+        <li><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span><b>Antes del primer ticket</b> publicamos una huella sellada de un número secreto.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span><b>Los jueves a las 20 h</b> cierran las entradas y la lista queda fija.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-live"/></svg><span><b>A las 21 h (Buenos Aires)</b> se revela el número y sale el ganador.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg><span><b>Si el número no se revela,</b> el sorteo se anula y el premio vuelve a quien lo puso.</span></li>
+      </ul>
+      <p><a class="link-arrow" href="/verificar.html?tx=293ce75dc1f6e09e5f6f967a09c2643a266de3bc1a79a65c6dc5674ed51fc7d9">Ver un sorteo de prueba verificado <svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+      <div class="note"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><p>Hoy La Vuelta corre en preprod, la red de prueba de Cardano, durante el hackathon. Arrancamos en Villa del Parque.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-white" aria-labelledby="f-cheat">
+  <div class="wrap">
+    <div class="feature-group">
+      <p class="kicker">Reglas contra la trampa</p>
+      <h2 id="f-cheat">¿Cómo evitamos que alguien junte tickets de más?</h2>
+      <p class="lead">Con reglas simples que se aplican antes de dar cada ticket, y un tope que controla la red.</p>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>Regla</th><th>Qué frena</th><th>Quién la controla</th></tr></thead>
+          <tbody>
+            <tr><td>El escaneo gratis necesita el código del sticker</td><td>Inventar escaneos desde casa</td><td>Servidor de La Vuelta</td></tr>
+            <tr><td>Un escaneo gratis por comercio, por persona, por día</td><td>Escanear diez veces seguidas</td><td>Servidor de La Vuelta</td></tr>
+            <tr><td>Tope diario de escaneos por comercio</td><td>Un sticker filtrado usado sin límite</td><td>Servidor de La Vuelta</td></tr>
+            <tr><td>Tickets por compra solo con código de caja de un solo uso</td><td>Adivinar códigos (los intentos fallidos tienen límite)</td><td>Servidor de La Vuelta</td></tr>
+            <tr><td>Máximo 50 tickets por persona en cada sorteo</td><td>Que alguien acapare un sorteo</td><td>El contrato en la red</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Lo decimos claro: quién recibe tickets lo decide nuestro servidor aplicando estas reglas. La cuenta del ganador y el pago del premio, en cambio, los puede revisar cualquiera.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="f-loops">
+  <div class="wrap">
+    <div class="feature-group">
+      <p class="kicker">Cómo crece</p>
+      <h2 id="f-loops">¿Cómo llega gente nueva a cada comercio?</h2>
+      <p class="lead">Cada función empuja a la gente a moverse por el barrio, no a quedarse en un solo lugar.</p>
+      <ul class="ticks">
+        <li><svg class="ic" aria-hidden="true"><use href="#i-route"/></svg><span><b>Las rutas</b> llevan a los clientes de un comercio a probar el de al lado.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span><b>Invitar y venir juntos</b> suma tickets, así cada vecino trae a otro.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg><span><b>Invitar a otro comercio</b> te da una semana de tickets dobles, y el barrio suma un comercio más.</span></li>
+        <li><svg class="ic" aria-hidden="true"><use href="#i-gift"/></svg><span><b>Los premios de las marcas</b> le dan a la gente un motivo para salir esta semana.</span></li>
+      </ul>
+      <p>Más ideas en el <a href="/blog">blog</a>, por ejemplo <a href="/blog-comercios-del-barrio-juntos">cómo se unen los comercios de un barrio</a>. Y si tenés un comercio, mirá los <a href="/precios">precios</a> y la <a href="/guia-comercios">guía para sumarte</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section-white">
+  <div class="wrap faq-wrap">
+    <h2 id="preguntas">Preguntas frecuentes</h2>
+    <div class="faq">
+      <details class="faq-item">
+        <summary>¿Los vecinos tienen que descargar una app?</summary>
+        <p>No. Escanean el QR de la vidriera con la cámara y La Vuelta se abre en el navegador. Entran con su WhatsApp o su email, sin contraseña nueva.</p>
+      </details>
+      <details class="faq-item">
+        <summary>¿Hace falta saber de cripto para jugar?</summary>
+        <p>No. Nadie necesita una billetera cripto, frases secretas ni pagar comisiones. La red pública se usa para que el sorteo se pueda comprobar, y solo la ve quien quiere mirarla.</p>
+      </details>
+      <details class="faq-item">
+        <summary>¿Qué impide que alguien junte tickets haciendo trampa?</summary>
+        <p>El escaneo gratis necesita el código del sticker del comercio y vale una vez por día por comercio. Cada comercio tiene un tope diario, los tickets extra por compra solo salen con un código de un solo uso de la caja, y nadie puede poner más de 50 tickets en un mismo sorteo.</p>
+      </details>
+      <details class="faq-item">
+        <summary>¿En qué parte tengo que confiar en La Vuelta?</summary>
+        <p>En quién recibe tickets: eso lo decide nuestro servidor aplicando las reglas de arriba. La cuenta del ganador y el pago del premio, en cambio, los puede comprobar cualquiera con datos públicos.</p>
+      </details>
+      <details class="faq-item">
+        <summary>¿Ya funciona la tarjeta en Apple Wallet o Google Wallet?</summary>
+        <p>Todavía no. Está en camino. Hoy La Vuelta funciona en el navegador del celular y eso alcanza para jugar.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="sumate" aria-labelledby="join-title">
+  <div class="wrap">
+    <div class="section-head center">
+      <p class="kicker">Sumate</p>
+      <h2 id="join-title">Te avisamos cuando arranque</h2>
+      <p class="lead">Dejanos tus datos y te escribimos. Lleva un minuto.</p>
+    </div>
+
+    <div class="forms">
+      <form class="card lead-form" id="vecino-form" data-type="vecino" novalidate>
+        <div class="form-head">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg></span>
+          <div><h3>Soy vecino</h3><p>Te avisamos cuando haya comercios y premios en tu barrio.</p></div>
+        </div>
+        <div class="fields">
+          <div class="field">
+            <label for="v-name">Nombre</label>
+            <input id="v-name" name="name" type="text" autocomplete="given-name" required maxlength="80" placeholder="Sofi">
+          </div>
+          <div class="field">
+            <label for="v-contact">WhatsApp o email</label>
+            <input id="v-contact" name="contact" type="text" autocomplete="email" inputmode="email" required maxlength="120" placeholder="11 2345 6789 o sofi@mail.com">
+          </div>
+          <div class="field">
+            <label for="v-barrio">Barrio</label>
+            <input id="v-barrio" name="barrio" type="text" list="barrios-list" required maxlength="80" value="Villa del Parque">
+          </div>
+          <div class="hp" aria-hidden="true">
+            <label for="v-website">No completes este campo</label>
+            <input id="v-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <label class="consent"><input type="checkbox" name="consent" required><span>Acepto que La Vuelta me contacte</span></label>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">Avisame</button>
+        <div class="form-success" hidden tabindex="-1">
+          <span class="tile t-ok"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h3>¡Listo<span data-name></span>!</h3>
+          <p>Te escribimos cuando La Vuelta llegue a tu barrio. Mientras tanto, si estás por Villa del Parque, ya podés jugar.</p>
+          <a class="btn btn-secondary btn-sm" href="/?app=1">Abrir La Vuelta</a>
+        </div>
+      </form>
+
+      <form class="card lead-form" id="comercio-form" data-type="comercio" novalidate>
+        <div class="form-head">
+          <span class="tile t-sol"><svg class="ic" aria-hidden="true"><use href="#i-shop"/></svg></span>
+          <div><h3>Tengo un comercio</h3><p>Gratis. Te visitamos con el sticker y te mostramos el panel.</p></div>
+        </div>
+        <div class="fields">
+          <div class="field">
+            <label for="c-business">Nombre del comercio</label>
+            <input id="c-business" name="business" type="text" autocomplete="organization" required maxlength="100" placeholder="Café de la esquina">
+          </div>
+          <div class="field">
+            <label for="c-category">Rubro</label>
+            <select id="c-category" name="category" required>
+              <option value="" selected disabled>Elegí uno</option>
+              <option>Café o bar</option>
+              <option>Vermutería o restaurante</option>
+              <option>Panadería</option>
+              <option>Heladería</option>
+              <option>Verdulería o almacén</option>
+              <option>Kiosco</option>
+              <option>Librería o cultura</option>
+              <option>Marca o sponsor</option>
+              <option>Otro</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="c-contact">WhatsApp o email</label>
+            <input id="c-contact" name="contact" type="text" autocomplete="email" inputmode="email" required maxlength="120" placeholder="11 2345 6789 o tu email">
+          </div>
+          <div class="field">
+            <label for="c-barrio">Barrio</label>
+            <input id="c-barrio" name="barrio" type="text" list="barrios-list" required maxlength="80" value="Villa del Parque">
+          </div>
+          <div class="hp" aria-hidden="true">
+            <label for="c-website">No completes este campo</label>
+            <input id="c-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+          <label class="consent"><input type="checkbox" name="consent" required><span>Acepto que La Vuelta me contacte</span></label>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit">Quiero sumar mi comercio</button>
+        <div class="form-success" hidden tabindex="-1">
+          <span class="tile t-ok"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h3>¡Gracias<span data-name></span>!</h3>
+          <p>Te escribimos en estos días para pasar por tu comercio con el sticker. Es gratis y lleva cinco minutos.</p>
+        </div>
+      </form>
+      <datalist id="barrios-list">
+        <option value="Villa del Parque"></option>
+        <option value="Agronomía"></option>
+        <option value="Villa Devoto"></option>
+        <option value="Villa Santa Rita"></option>
+        <option value="Villa Mitre"></option>
+        <option value="Paternal"></option>
+        <option value="Palermo"></option>
+        <option value="Caballito"></option>
+        <option value="Almagro"></option>
+        <option value="Flores"></option>
+      </datalist>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot card">
+      <div class="foot-brand">
+        <a class="lockup" href="/landing.html" aria-label="La Vuelta, inicio"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#lvd-mark"/></svg><span class="wm">La Vuelta</span></a>
+        <p>Date una vuelta por tu barrio y ganá premios.</p>
+      </div>
+      <ul class="foot-links">
+        <li><a href="/?app=1">Jugar</a></li>
+        <li><a href="/funciones">Funciones</a></li>
+        <li><a href="/para-quien">Para quién</a></li>
+        <li><a href="/precios">Precios</a></li>
+        <li><a href="/guia-comercios">Guía para comercios</a></li>
+        <li><a href="/blog">Blog</a></li>
+        <li><a href="/equipo">Equipo</a></li>
+        <li><a href="/verificar.html">Verificar un sorteo</a></li>
+        <li><a href="#comercio-form" data-scroll-to="comercio-form">Sumá tu comercio</a></li>
+        <li><a href="#vecino-form" data-scroll-to="vecino-form">Contacto</a></li>
+      </ul>
+    </div>
+    <div class="legal">
+      <p><b>Sorteos sin obligación de compra.</b> Un ticket gratis por día en cada comercio adherido. Las bases de cada sorteo se publican antes de que abra.</p>
+      <p>Hecho en Buenos Aires · © <span id="year">2026</span> La Vuelta</p>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="/src/landing/landing.ts"></script>
+</body>
+</html>

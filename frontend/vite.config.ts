@@ -28,10 +28,20 @@ export default defineConfig({
   build: {
     target: "esnext",
     // Every page that exists is built: player app, merchant dashboard,
-    // landing page and the public draw verification page.
+    // landing page, the public draw verification page and the site pages
+    // (blog, guide, features, pricing, team; Spanish at the root, English
+    // under en/). Pages are flat files, so prod.ts serves "/x" as "x.html".
     rollupOptions: {
       input: Object.fromEntries(
-        ["index", "comercio", "landing", "landing-en", "verificar"]
+        [
+          "index", "comercio", "landing", "landing-en", "verificar",
+          "funciones", "para-quien", "precios", "guia-comercios", "equipo", "blog",
+          "blog-volver-entre-semana", "blog-tarjeta-de-puntos-o-ruta-de-barrio",
+          "blog-sorteo-sin-obligacion-de-compra", "blog-comercios-del-barrio-juntos",
+          "en/features", "en/who-its-for", "en/pricing", "en/shop-guide", "en/team", "en/blog",
+          "en/blog-bring-regulars-back-midweek", "en/blog-loyalty-card-vs-barrio-route",
+          "en/blog-promo-raffle-no-purchase-necessary", "en/blog-small-shops-team-up",
+        ]
           .filter((name) => existsSync(resolve(__dirname, `${name}.html`)))
           .map((name) => [name, resolve(__dirname, `${name}.html`)]),
       ),
