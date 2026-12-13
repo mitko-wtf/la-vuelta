@@ -19,6 +19,8 @@ import {
   output,
   PartEntry,
   PlutusScript,
+  pubKeyAddress,
+  serializeAddressObj,
   referenceInput,
   resolveScriptHash,
   serializePlutusScript,
@@ -33,8 +35,10 @@ import {
 } from "@meshsdk/core";
 import { scriptHashToRewardAddress } from "@meshsdk/core-cst";
 import {
+  authorizationParts,
   claimParts,
   type Credential,
+  credentialToData,
   lockParts,
   nftNameFromRef,
   SETTINGS_TOKEN_NAME,
@@ -44,6 +48,7 @@ import {
   slotStart,
   vestingDatumToData,
   vestingScript,
+  type ScriptAuthorizer,
   type VestingDatum,
 } from "@contracts-library/meshjs";
 import { blake2b } from "@noble/hashes/blake2b";
@@ -91,12 +96,36 @@ function bundled(): Blueprint {
 
 // ----------------------------------------------------------------- types
 
-/** Protocol configuration held in the settings UTxO (spec §3.1). */
+/**
+ * Protocol configuration held in the settings UTxO (spec §3.1). The ticket
+ * issuer and the operator are ContractsLibrary authorization credentials: a
+ * key signs, a script (multisig, DAO) runs as a withdraw-0.
+ */
 export type Config = {
-  ticketIssuer: string;
-  operator: string;
+  ticketIssuer: Credential;
+  operator: Credential;
   maxTicketsPerPlayer: number;
 };
+
+/** A role given as a bare key hash (a key credential) or as a credential. */
+export type Authority = string | Credential;
+
+/** `Config` as `deploy` takes it: bare key hashes mean key credentials. */
+export type ConfigInput = {
+  ticketIssuer: Authority;
+  operator: Authority;
+  maxTicketsPerPlayer: number;
+};
+
+/** A bare key hash is a key credential. */
+export function asCredential(authority: Authority): Credential {
+  return typeof authority === "string" ? { kind: "key", hash: authority } : authority;
+}
+
+/** Is `credential` the key credential of `keyHash`? */
+export function credentialIs(credential: Credential, keyHash: string): boolean {
+  return credential.kind === "key" && credential.hash === keyHash;
+}
 
 /**
  * What identifies one La Vuelta deployment: the seed UTxO the settings launch
@@ -206,10 +235,16 @@ export function commitmentOf(secretHex: string): string {
   return blake2b256(secretHex);
 }
 
-export function configToData(c: Config): Data {
-  // SettingsValue { config: Config } — a single-field constructor, the shape
-  // ContractsLibrary `settings_typed` admits.
-  return mConStr0([mConStr0([c.ticketIssuer, c.operator, c.maxTicketsPerPlayer])]);
+export function configToData(c: ConfigInput): Data {
+  // SettingsValue { config: Config }, a single-field constructor (the shape
+  // ContractsLibrary `settings_typed` admits). The roles are Credentials.
+  return mConStr0([
+    mConStr0([
+      credentialToData(asCredential(c.ticketIssuer)),
+      credentialToData(asCredential(c.operator)),
+      c.maxTicketsPerPlayer,
+    ]),
+  ]);
 }
 
 function entriesToData(entries: Entry[]): Data {
@@ -342,6 +377,22 @@ export function addEntries(entries: Entry[], credits: Entry[]): Entry[] {
   for (const c of credits) byPlayer.set(c.player, (byPlayer.get(c.player) ?? 0) + c.tickets);
   return [...byPlayer.entries()]
     .map(([player, tickets]) => ({ player, tickets }))
+    .sort((a, b) => (a.player < b.player ? -1 : a.player > b.player ? 1 : 0));
+}
+
+/**
+ * The refunds a sweep owes (spec §4.2b): each player's boxes' lovelace,
+ * added up, one per player, in ascending player key order (the order the
+ * raffle validator expects the refund outputs in).
+ */
+export function sweepRefunds(boxes: EntryBoxUtxo[]): { player: string; lovelace: bigint }[] {
+  const owed = new Map<string, bigint>();
+  for (const b of boxes) {
+    const lovelace = BigInt(b.utxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+    owed.set(b.player, (owed.get(b.player) ?? 0n) + lovelace);
+  }
+  return [...owed.entries()]
+    .map(([player, lovelace]) => ({ player, lovelace }))
     .sort((a, b) => (a.player < b.player ? -1 : a.player > b.player ? 1 : 0));
 }
 
@@ -542,7 +593,7 @@ export class LaVuelta {
     const settings = await this.settingsUtxo();
     const j = deserializeDatum<J>(settings.output.plutusData!);
     const c = j.fields[0].fields[0].fields;
-    return { ticketIssuer: bytes(c[0]), operator: bytes(c[1]), maxTicketsPerPlayer: int(c[2]) };
+    return { ticketIssuer: credentialFrom(c[0]), operator: credentialFrom(c[1]), maxTicketsPerPlayer: int(c[2]) };
   }
 
   /** Entry boxes waiting for a raffle (well-formed ones only). */
@@ -618,7 +669,7 @@ export class LaVuelta {
    * raffle's withdraw-0 credential, in one transaction. The wallet must hold
    * the deployment's settings seed UTxO and sign as the admin.
    */
-  async deploy(config: Config): Promise<BuiltTx> {
+  async deploy(config: ConfigInput): Promise<BuiltTx> {
     if (config.maxTicketsPerPlayer <= 0) throw new Error("maxTicketsPerPlayer must be positive");
     const { utxos } = await this.builder.readPayer(this.wallet);
     const found = utxos.find(
@@ -658,9 +709,14 @@ export class LaVuelta {
 
   // ---------------------------------------------------------- tickets
 
-  /** Issue `amount` tickets of `week` to `playerAddress`. Signed by the issuer. */
+  /**
+   * Issue `amount` tickets of `week` to `playerAddress`, authorised by the
+   * ticket issuer (a key hash signs; a script credential needs
+   * `issuerAuthorizer`, see ContractsLibrary `authorizationParts`).
+   */
   async issueTickets(params: {
-    issuer: string;
+    issuer: Authority;
+    issuerAuthorizer?: ScriptAuthorizer;
     playerAddress: string;
     week: string;
     amount: number;
@@ -678,7 +734,7 @@ export class LaVuelta {
         address: params.playerAddress,
         value: { lovelace: 1_500_000n, [this.ticketUnit(params.week)]: BigInt(params.amount) },
       }),
-      guard.pubKey({ keyHash: params.issuer }),
+      ...authorizationParts(asCredential(params.issuer), params.issuerAuthorizer),
     ]);
   }
 
@@ -687,7 +743,12 @@ export class LaVuelta {
    * per line), recording shop and reason in metadata label 1967. Signed by
    * the issuer.
    */
-  async issueBatch(params: { issuer: string; week: string; issues: Issue[] }): Promise<BuiltTx> {
+  async issueBatch(params: {
+    issuer: Authority;
+    issuerAuthorizer?: ScriptAuthorizer;
+    week: string;
+    issues: Issue[];
+  }): Promise<BuiltTx> {
     if (params.issues.length === 0) throw new Error("Nothing to issue");
     const settings = await this.settingsUtxo();
     const weekHex = stringToHex(params.week);
@@ -717,7 +778,7 @@ export class LaVuelta {
           i: params.issues.map((i, n) => ({ o: n, s: i.shop, r: i.reason, t: i.amount })),
         },
       }),
-      guard.pubKey({ keyHash: params.issuer }),
+      ...authorizationParts(asCredential(params.issuer), params.issuerAuthorizer),
     ]);
   }
 
@@ -730,7 +791,9 @@ export class LaVuelta {
    * commitment): `built.sign({ signers: [operatorWallet, sponsorWallet] })`.
    */
   async openRaffle(params: {
-    operator: string;
+    /** The operator: a key hash, or a credential (script needs `operatorAuthorizer`). */
+    operator: Authority;
+    operatorAuthorizer?: ScriptAuthorizer;
     sponsor: string;
     label: string;
     week: string;
@@ -788,7 +851,7 @@ export class LaVuelta {
         value: { lovelace: 3_000_000n, [this.scripts.raffleHash + raffleId]: 1n },
         datum: { type: "inline", data: raffleDatumToData(state) },
       }),
-      guard.pubKey({ keyHash: params.operator }),
+      ...authorizationParts(asCredential(params.operator), params.operatorAuthorizer),
       guard.pubKey({ keyHash: params.sponsor }),
     ]);
     return { built, raffleId, prize };
@@ -838,53 +901,91 @@ export class LaVuelta {
   /**
    * Sweep entry boxes into a raffle in one transaction (`EnterBatch`).
    * Boxes that would break a rule (wrong week, the operator's, over the cap)
-   * are left out. Anyone can build this; normally the operator does, and keeps
-   * the boxes' ada. Returns the boxes it swept.
+   * are left out. Anyone can build this; normally the operator does. Each
+   * player gets their boxes' ada back in one refund output (the validator
+   * requires it, in ascending player order); the wallet pays the fee.
+   * `refundAddress` picks the address for a player's key (default: the
+   * key's enterprise address; pass the player's own wallet address when
+   * known, so their wallet shows the refund). If the transaction does not
+   * fit (size or execution budget), it retries with the first half of the
+   * boxes, down to one (unless `retry: false`). Returns the boxes it swept.
    */
-  async sweep(params: { raffle: Raffle; boxes: EntryBoxUtxo[]; now?: number }): Promise<{ built: BuiltTx; swept: EntryBoxUtxo[] }> {
+  async sweep(params: {
+    raffle: Raffle;
+    boxes: EntryBoxUtxo[];
+    now?: number;
+    refundAddress?: (keyHash: string) => string | undefined;
+    retry?: boolean;
+  }): Promise<{ built: BuiltTx; swept: EntryBoxUtxo[] }> {
     const { raffle } = params;
     const now = params.now ?? Date.now();
     const config = await this.config();
     const unit = this.ticketUnit(raffle.week);
+    const eligible: EntryBoxUtxo[] = [];
     let entries = raffle.entries;
-    const swept: EntryBoxUtxo[] = [];
     for (const box of params.boxes) {
-      if (box.raffleId !== raffle.raffleId || box.player === config.operator) continue;
+      if (box.raffleId !== raffle.raffleId || credentialIs(config.operator, box.player)) continue;
       const units = box.utxo.output.amount.filter((a) => a.unit !== "lovelace");
       if (units.length !== 1 || units[0]!.unit !== unit || box.tickets <= 0) continue;
       const next = addEntries(entries, [{ player: box.player, tickets: box.tickets }]);
       if ((next.find((e) => e.player === box.player)?.tickets ?? 0) > config.maxTicketsPerPlayer) continue;
       entries = next;
-      swept.push(box);
+      eligible.push(box);
     }
-    if (swept.length === 0) throw new Error("No entry boxes to sweep");
-    const added = swept.reduce((n, b) => n + b.tickets, 0);
-    const state: RaffleState = { ...raffle, entries, total: raffle.total + added };
+    if (eligible.length === 0) throw new Error("No entry boxes to sweep");
     const until = Math.min(now + 10 * 60 * 1000, raffle.closeTime - 60 * 1000);
     if (until <= now) throw new Error("This raffle is closed for entries");
+    let boxes = eligible;
+    for (;;) {
+      try {
+        return { swept: boxes, built: await this.buildSweep(raffle, boxes, until, params.refundAddress) };
+      } catch (e) {
+        if (boxes.length <= 1 || params.retry === false) throw e;
+        boxes = boxes.slice(0, Math.ceil(boxes.length / 2));
+      }
+    }
+  }
+
+  private async buildSweep(
+    raffle: Raffle,
+    swept: EntryBoxUtxo[],
+    until: number,
+    refundAddress?: (keyHash: string) => string | undefined,
+  ): Promise<BuiltTx> {
+    const entries = addEntries(
+      raffle.entries,
+      swept.map((b) => ({ player: b.player, tickets: b.tickets })),
+    );
+    const added = swept.reduce((n, b) => n + b.tickets, 0);
+    const state: RaffleState = { ...raffle, entries, total: raffle.total + added };
     const settings = await this.settingsUtxo();
     const raffleScript = await this.scriptFor("raffle");
     const boxScript = await this.scriptFor("entryBox");
-    return {
-      swept,
-      built: await this.build([
-        // The state output first: entry boxes look for it in the outputs.
+    return this.build([
+      // The state output first: entry boxes look for it in the outputs.
+      output({
+        address: this.scripts.raffleAddress,
+        value: this.stateValue(raffle, state.entries.length),
+        datum: { type: "inline", data: raffleDatumToData(state) },
+      }),
+      // Then one refund per player, in ascending key order, as the raffle
+      // validator walks them.
+      ...sweepRefunds(swept).map((r) =>
         output({
-          address: this.scripts.raffleAddress,
-          value: this.stateValue(raffle, state.entries.length),
-          datum: { type: "inline", data: raffleDatumToData(state) },
+          address: refundAddress?.(r.player) ?? serializeAddressObj(pubKeyAddress(r.player), this.networkId),
+          value: { lovelace: r.lovelace },
         }),
-        referenceInput({ utxo: settings }),
-        spend.plutus({ utxo: raffle.utxo, script: raffleScript, redeemer: { data: enterBatchRedeemer() } }),
-        ...swept.map((box) => spend.plutus({ utxo: box.utxo, script: boxScript, redeemer: { data: sweepRedeemer() } })),
-        mint.plutus({
-          script: await this.scriptFor("tickets"),
-          redeemer: { data: burnRedeemer() },
-          assets: { [stringToHex(raffle.week)]: -BigInt(added) },
-        }),
-        validity({ until: slotStart(this.builder, until) }),
-      ]),
-    };
+      ),
+      referenceInput({ utxo: settings }),
+      spend.plutus({ utxo: raffle.utxo, script: raffleScript, redeemer: { data: enterBatchRedeemer() } }),
+      ...swept.map((box) => spend.plutus({ utxo: box.utxo, script: boxScript, redeemer: { data: sweepRedeemer() } })),
+      mint.plutus({
+        script: await this.scriptFor("tickets"),
+        redeemer: { data: burnRedeemer() },
+        assets: { [stringToHex(raffle.week)]: -BigInt(added) },
+      }),
+      validity({ until: slotStart(this.builder, until) }),
+    ]);
   }
 
   /** The state's value after an entry: same tokens, ada topped up for the bigger datum. */
@@ -1030,8 +1131,13 @@ export class LaVuelta {
     return { built, winner };
   }
 
-  /** Void a raffle that can't be drawn (spec §4.4). Signed by the operator. */
-  async voidRaffle(params: { raffle: Raffle; operator: string; now?: number }): Promise<BuiltTx> {
+  /** Void a raffle that can't be drawn (spec §4.4), authorised by the operator. */
+  async voidRaffle(params: {
+    raffle: Raffle;
+    operator: Authority;
+    operatorAuthorizer?: ScriptAuthorizer;
+    now?: number;
+  }): Promise<BuiltTx> {
     const now = params.now ?? Date.now();
     const settings = await this.settingsUtxo();
     return this.build([
@@ -1051,7 +1157,7 @@ export class LaVuelta {
         redeemer: { data: closeThreadRedeemer() },
         assets: { [params.raffle.raffleId]: -1n },
       }),
-      guard.pubKey({ keyHash: params.operator }),
+      ...authorizationParts(asCredential(params.operator), params.operatorAuthorizer),
       // Void needs the range after close (no entries) or after the reveal
       // deadline (entries but no draw).
       validity({

@@ -32,8 +32,8 @@ use la_vuelta/model.{
   RaffleWithdraw, Reveal, Settle, Void,
 }
 use la_vuelta/utils.{
-  add_entry, inputs_at, merge_entries, outputs_at, paid_to_key, promised,
-  read_config, sort_credits, value_covers,
+  Credit, add_entry, inputs_at, merge_entries, outputs_at, paid_to_key,
+  promised, read_config, settle_credits, sort_credits, value_covers,
 }
 
 validator raffle(
@@ -56,7 +56,11 @@ validator raffle(
         expect InlineDatum(raw) = state.datum
         expect datum: RaffleDatum = raw
         and {
-          list.has(tx.extra_signatories, config.operator),
+          authorization.is_authorized(
+            config.operator,
+            tx.extra_signatories,
+            tx.withdrawals,
+          ),
           assets.without_lovelace(state.value) == assets.from_asset(
             own_policy,
             name,
@@ -71,8 +75,8 @@ validator raffle(
           bytearray.length(datum.sponsor_commitment) == 32,
           datum.sponsor_commitment != datum.commitment,
           // The sponsor (the prize's locker) signs, so its commitment is its
-          // own, and it is not the operator's key.
-          datum.prize.locker != VerificationKey(config.operator),
+          // own, and it is not the operator.
+          datum.prize.locker != config.operator,
           authorization.is_authorized(
             datum.prize.locker,
             tx.extra_signatories,
@@ -121,7 +125,7 @@ validator raffle(
           is_entirely_before(tx.validity_range, d.close_time),
           // The player signs and is not the operator.
           list.has(tx.extra_signatories, player),
-          player != config.operator,
+          VerificationKey(player) != config.operator,
           // Exactly `amount` tickets of this raffle's week are burned.
           amount > 0,
           (assets.tokens(tx.mint, ticket_policy) |> dict.to_pairs) == [
@@ -137,7 +141,7 @@ validator raffle(
       EnterBatch -> {
         let config = read_config(tx, settings_policy, settings_token_name)
         let (entries, added) =
-          credit_boxes(tx.inputs, own_ref, d, config, ticket_policy)
+          credit_boxes(tx.inputs, tx.outputs, own_ref, d, config, ticket_policy)
         let next = continuation(tx.outputs, own_input.output)
         and {
           list.length(inputs_at(tx.inputs, own_credential)) == 1,
@@ -233,7 +237,11 @@ validator raffle(
       Void -> {
         let config = read_config(tx, settings_policy, settings_token_name)
         and {
-          list.has(tx.extra_signatories, config.operator),
+          authorization.is_authorized(
+            config.operator,
+            tx.extra_signatories,
+            tx.withdrawals,
+          ),
           // The prize is not touched: the sponsor recovers it via vesting.
           prize_inputs == [],
           // Nothing else locked by a script is spent alongside (in particular
@@ -281,6 +289,12 @@ fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
 /// number of tickets credited; the caller checks that exactly that many are
 /// burned.
 ///
+/// Each box's ada goes back to its player: the lovelace of a player's boxes
+/// is totalled, and `outputs` must pay that player's key at least that much,
+/// in one output per player, in ascending player order (`refunds_paid`). The
+/// sweeper pays the fee from its own inputs, so sweeping is not a way to
+/// collect the boxes' ada.
+///
 /// We don't check which script holds a box. The real `entry_box` script only
 /// lets a box be swept by an `EnterBatch` of its own raffle, so its tickets
 /// can't be taken any other way. A "box" at some other script is spent under
@@ -288,6 +302,7 @@ fn prize_payable_by(datum: RaffleDatum, own_policy: PolicyId) -> Bool {
 /// is burned in this transaction, so it can't create entries out of nothing.
 fn credit_boxes(
   inputs: List<Input>,
+  outputs: List<Output>,
   own_ref: OutputReference,
   d: RaffleDatum,
   config: Config,
@@ -296,7 +311,7 @@ fn credit_boxes(
   let raffle_id = d.raffle_id
   let week = d.week
   let operator = config.operator
-  // Tickets per player across this transaction's boxes, sorted by player.
+  // Tickets and lovelace per box, in no particular order.
   let credits =
     list.foldl(
       inputs,
@@ -319,22 +334,26 @@ fn credit_boxes(
                   policy == ticket_policy,
                   name == week,
                   tickets > 0,
-                  box.player != operator,
+                  VerificationKey(box.player) != operator,
                 }
-              [Pair(box.player, tickets), ..acc]
+              [
+                Pair(
+                  box.player,
+                  Credit {
+                    tickets,
+                    lovelace: assets.lovelace_of(input.output.value),
+                  },
+                ),
+                ..acc
+              ]
             }
         }
       },
     )
-  let added = list.foldl(credits, 0, fn(Pair(_, tickets), sum) { tickets + sum })
-  (
-    merge_entries(
-      d.entries,
-      sort_credits(credits),
-      config.max_tickets_per_player,
-    ),
-    added,
-  )
+  // One pair per player, sorted by player key, each player's ada refunded.
+  let tickets = settle_credits(sort_credits(credits), outputs)
+  let added = list.foldl(tickets, 0, fn(Pair(_, n), sum) { n + sum })
+  (merge_entries(d.entries, tickets, config.max_tickets_per_player), added)
 }
 
 /// The single continuation of `own` at the same address: same non-ada value,
@@ -1178,6 +1197,71 @@ test open_with_close_after_reveal_deadline() fail {
   run_open(open_tx(RaffleDatum { ..fresh(), reveal_deadline: fx.close_time }))
 }
 
+// Pluggable authorization for the operator -----------------------------------
+// The operator is a ContractsLibrary credential: a key signs, a script (a
+// multisig, a DAO) runs as a withdraw-0.
+
+fn script_operator() -> Config {
+  Config { ..fx.config(), operator: Script(fx.multisig_hash) }
+}
+
+fn with_config(tx: Transaction, config: Config) -> Transaction {
+  Transaction { ..tx, reference_inputs: [fx.settings_input_with(config)] }
+}
+
+test open_with_a_script_operator_that_ran() {
+  let tx = with_config(open_tx(fresh()), script_operator())
+  run_open(
+    Transaction {
+      ..tx,
+      extra_signatories: [fx.sponsor],
+      withdrawals: [Pair(Script(fx.multisig_hash), 0)],
+    },
+  )
+}
+
+test open_with_a_script_operator_that_did_not_run() fail {
+  let tx = with_config(open_tx(fresh()), script_operator())
+  run_open(Transaction { ..tx, extra_signatories: [fx.operator, fx.sponsor] })
+}
+
+test open_with_the_script_operator_as_sponsor() fail {
+  let prize = VestingDatum { ..fx.prize(), locker: Script(fx.multisig_hash) }
+  let tx = with_config(open_tx(RaffleDatum { ..fresh(), prize: prize }), script_operator())
+  run_open(
+    Transaction {
+      ..tx,
+      extra_signatories: [],
+      withdrawals: [Pair(Script(fx.multisig_hash), 0)],
+    },
+  )
+}
+
+test void_with_a_script_operator_that_ran() {
+  let tx = with_config(void_tx(fx.raffle_datum([], 0), fx.after_close()), script_operator())
+  run_void(
+    Transaction {
+      ..tx,
+      extra_signatories: [],
+      withdrawals: [Pair(Script(fx.raffle_hash), 0), Pair(Script(fx.multisig_hash), 0)],
+    },
+  )
+}
+
+test void_with_a_script_operator_that_did_not_run() fail {
+  let tx = with_config(void_tx(fx.raffle_datum([], 0), fx.after_close()), script_operator())
+  run_void(tx)
+}
+
+/// With a script operator, a player whose key hash happens to equal the
+/// script hash is a different credential and may enter.
+test enter_when_the_operator_is_a_script() {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
+  let config = Config { ..fx.config(), operator: Script(fx.alice) }
+  run_enter(before, fx.alice, 10, with_config(enter_tx(before, after, fx.alice, 10), config))
+}
+
 // Budget probes ---------------------------------------------------------------
 // Worst case for each action with `n` distinct players already entered: a new
 // player appends at the end of the list. The reported units include building
@@ -1416,6 +1500,35 @@ test open_with_the_sponsor_secret_already_revealed() fail {
 
 // EnterBatch (entry boxes) ----------------------------------------------------
 
+/// The refund outputs a correct sweep of `boxes` carries: one per player,
+/// in ascending player order, paying back the lovelace of that player's boxes.
+fn refunds(boxes: List<Input>) -> List<Output> {
+  list.map(
+    boxes,
+    fn(input) {
+      expect InlineDatum(raw) = input.output.datum
+      expect box: EntryBox = raw
+      Pair(box.player, Credit { tickets: 0, lovelace: assets.lovelace_of(input.output.value) })
+    },
+  )
+    |> sort_credits
+    |> list.foldr(
+        [],
+        fn(Pair(player, credit), acc) {
+          when acc is {
+            [Pair(p, l), ..rest] ->
+              if p == player {
+                [Pair(p, l + credit.lovelace), ..rest]
+              } else {
+                [Pair(player, credit.lovelace), ..acc]
+              }
+            [] -> [Pair(player, credit.lovelace)]
+          }
+        },
+      )
+    |> list.map(fn(Pair(player, lovelace)) { fx.pay_to(player, lovelace) })
+}
+
 fn batch_tx(
   before: RaffleDatum,
   after: RaffleDatum,
@@ -1425,7 +1538,7 @@ fn batch_tx(
   Transaction {
     ..fx.base_tx(),
     inputs: list.concat([fx.raffle_input(before), fx.wallet_input(fx.operator, 5)], boxes),
-    outputs: [fx.raffle_output(after)],
+    outputs: [fx.raffle_output(after), ..refunds(boxes)],
     mint: assets.from_asset(fx.ticket_policy, fx.week, -burned),
     validity_range: fx.before_close(),
   }
@@ -1601,6 +1714,128 @@ test batch_ignores_key_locked_lookalikes() fail {
     }
   let after = fx.raffle_datum([Pair(fx.alice, 10)], 10)
   run_batch(before, batch_tx(before, after, [lookalike], 10))
+}
+
+// V2: the boxes' ada goes back to their players ------------------------------
+// The valid sweep is `batch_two_new_players`: alice (1.5 ada box) and bob
+// (1.5 ada box) each get an output paying their box's ada back.
+
+fn two_new_players() -> (RaffleDatum, Transaction) {
+  let before = fx.raffle_datum([], 0)
+  let after = fx.raffle_datum([Pair(fx.alice, 10), Pair(fx.bob, 5)], 15)
+  (before, batch_tx(before, after, two_boxes(), 15))
+}
+
+fn with_outputs(tx: Transaction, refund_outputs: List<Output>) -> Transaction {
+  expect [state, ..] = tx.outputs
+  Transaction { ..tx, outputs: [state, ..refund_outputs] }
+}
+
+/// The attack the review found: a bot sweeps pending boxes and keeps their ada.
+test batch_sweeper_keeps_the_boxes_ada() fail {
+  let (before, tx) = two_new_players()
+  run_batch(before, with_outputs(tx, [fx.pay_to(fx.operator, 3_000_000)]))
+}
+
+test batch_refund_to_the_wrong_key() fail {
+  let (before, tx) = two_new_players()
+  run_batch(
+    before,
+    with_outputs(tx, [fx.pay_to(fx.bob, 1_500_000), fx.pay_to(fx.bob, 1_500_000)]),
+  )
+}
+
+test batch_refund_one_lovelace_short() fail {
+  let (before, tx) = two_new_players()
+  run_batch(
+    before,
+    with_outputs(tx, [fx.pay_to(fx.alice, 1_499_999), fx.pay_to(fx.bob, 1_500_000)]),
+  )
+}
+
+test batch_refund_missing_for_one_player() fail {
+  let (before, tx) = two_new_players()
+  run_batch(before, with_outputs(tx, [fx.pay_to(fx.alice, 1_500_000)]))
+}
+
+/// The refund to a script address with the player's key as stake part is not
+/// a refund to the player.
+test batch_refund_to_a_script_staked_by_the_player() fail {
+  let (before, tx) = two_new_players()
+  let trap =
+    Output {
+      ..fx.pay_to(fx.alice, 1_500_000),
+      address: address.from_script(fx.vesting_hash)
+        |> address.with_delegation_key(fx.alice),
+    }
+  run_batch(before, with_outputs(tx, [trap, fx.pay_to(fx.bob, 1_500_000)]))
+}
+
+/// Refunds go in ascending player order (one pass over the outputs).
+test batch_refunds_out_of_order() fail {
+  let (before, tx) = two_new_players()
+  run_batch(
+    before,
+    with_outputs(tx, [fx.pay_to(fx.bob, 1_500_000), fx.pay_to(fx.alice, 1_500_000)]),
+  )
+}
+
+test batch_refunds_with_other_outputs_in_between() {
+  let (before, tx) = two_new_players()
+  run_batch(
+    before,
+    with_outputs(
+      tx,
+      [
+        fx.pay_to(fx.operator, 9_000_000),
+        fx.pay_to(fx.alice, 1_500_000),
+        fx.pay_to(fx.operator, 1_000_000),
+        fx.pay_to(fx.bob, 1_500_000),
+      ],
+    ),
+  )
+}
+
+test batch_refund_at_any_stake_address() {
+  let (before, tx) = two_new_players()
+  let staked =
+    Output {
+      ..fx.pay_to(fx.alice, 1_500_000),
+      address: address.from_verification_key(fx.alice)
+        |> address.with_delegation_key(fx.bob),
+    }
+  run_batch(before, with_outputs(tx, [staked, fx.pay_to(fx.bob, 1_500_000)]))
+}
+
+/// Two boxes of one player: one refund output covering both.
+test batch_one_refund_for_two_boxes() {
+  let before = fx.raffle_datum([], 0)
+  let boxes = [fx.box_input(fx.alice, 15, 20), fx.box_input(fx.alice, 10, 21)]
+  let after = fx.raffle_datum([Pair(fx.alice, 25)], 25)
+  let tx = batch_tx(before, after, boxes, 25)
+  run_batch(before, with_outputs(tx, [fx.pay_to(fx.alice, 3_000_000)]))
+}
+
+/// ...which must cover both boxes, not just one.
+test batch_one_box_refunded_of_two() fail {
+  let before = fx.raffle_datum([], 0)
+  let boxes = [fx.box_input(fx.alice, 15, 20), fx.box_input(fx.alice, 10, 21)]
+  let after = fx.raffle_datum([Pair(fx.alice, 25)], 25)
+  let tx = batch_tx(before, after, boxes, 25)
+  run_batch(before, with_outputs(tx, [fx.pay_to(fx.alice, 1_500_000)]))
+}
+
+/// Two half refunds to the same player don't add up: each player gets one
+/// output covering all of their boxes.
+test batch_refund_split_over_two_outputs() fail {
+  let before = fx.raffle_datum([], 0)
+  let boxes = [fx.box_input(fx.alice, 15, 20), fx.box_input(fx.alice, 10, 21)]
+  let after = fx.raffle_datum([Pair(fx.alice, 25)], 25)
+  let tx = batch_tx(before, after, boxes, 25)
+  run_batch(
+    before,
+    with_outputs(tx, [fx.pay_to(fx.alice, 1_500_000), fx.pay_to(fx.alice, 1_500_000)]),
+  )
 }
 
 /// Entry boxes left at close can't be taken by a void.

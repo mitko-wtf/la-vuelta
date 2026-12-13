@@ -109,7 +109,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       let best = 0;
       for (const b of sizes) {
         try {
-          const { built } = await op.sweep({ raffle, boxes: boxes.slice(0, b) });
+          const { built } = await op.sweep({ raffle, boxes: boxes.slice(0, b), retry: false });
           const bytes = String(built.tx).length / 2;
           const ex = built.exUnits as any;
           results.push(`${label}, ${raffle.entries.length} players already in, ${b} boxes: ${bytes} bytes, mem ${Number(ex.mem)}, steps ${Number(ex.steps)}, fee ${Number(built.fee) / 1e6} ada`);
@@ -137,7 +137,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     let real = best;
     for (; real > 0; real -= 5) {
       try {
-        const swept = await op.sweep({ raffle, boxes: boxes.slice(0, real) });
+        const swept = await op.sweep({ raffle, boxes: boxes.slice(0, real), retry: false });
         await send(swept.built);
         results.push(`reference scripts: the ledger accepted a real sweep of ${real} boxes`);
         break;
@@ -172,7 +172,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
       if (boxes.length === 0) break;
       const before = raffle.entries.length;
       try {
-        const swept = await op.sweep({ raffle, boxes: boxes.slice(0, 60) });
+        const swept = await op.sweep({ raffle, boxes: boxes.slice(0, 60), retry: false });
         const bytes = String(swept.built.tx).length / 2;
         const ex = swept.built.exUnits as any;
         await send(swept.built);
@@ -184,7 +184,7 @@ async function freshWallet(provider: YaciProvider, ada: string) {
         let n = 30;
         for (; n >= 1; n = Math.floor(n / 2)) {
           try {
-            const swept = await op.sweep({ raffle, boxes: boxes.slice(0, n) });
+            const swept = await op.sweep({ raffle, boxes: boxes.slice(0, n), retry: false });
             const bytes = String(swept.built.tx).length / 2;
             await send(swept.built);
             results.push(`fill: swept ${n} boxes onto ${before} players: ${bytes} bytes`);

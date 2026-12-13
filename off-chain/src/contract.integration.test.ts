@@ -9,7 +9,8 @@ import { resolveNetwork } from "./node.js";
 
 // End-to-end test of a whole La Vuelta week on a local Yaci devnet:
 // deploy settings, issue tickets to two players, open a raffle with a locked
-// prize, let both players enter (and check the cap stops a third entry), then
+// prize, let both players enter (and check the cap stops a third entry),
+// sweep entry boxes (and check each player got their box's ada back), then
 // draw after close and check the winner was paid. Runs only when a devnet is
 // up (INDEXER_URL) and the blueprint is bundled; otherwise it skips.
 
@@ -195,15 +196,28 @@ async function freshWallet(provider: YaciProvider, ada: string) {
     await reclaim.submit();
     await confirmed(provider, reclaim.txHash);
 
-    // The operator sweeps the two remaining boxes in one transaction.
+    // The operator sweeps the two remaining boxes in one transaction, and
+    // pays each player their box's ada back (the validator requires it).
     boxes = await poll(() => operator.entryBoxes(opened.raffleId), (b) => b.length === 2);
     raffle = await operator.raffle(opened.raffleId);
-    const swept = await operator.sweep({ raffle, boxes });
+    const playerAddress: Record<string, string> = { [alice.key]: alice.address, [bob.key]: bob.address };
+    const boxAda = (key: string) =>
+      boxes
+        .filter((b) => b.player === key)
+        .reduce((n, b) => n + BigInt(b.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity), 0n);
+    const swept = await operator.sweep({ raffle, boxes, refundAddress: (key) => playerAddress[key] });
     measure(`sweep (${swept.swept.length} boxes)`, swept.built);
     expect(swept.swept).toHaveLength(2);
     await swept.built.sign();
     await swept.built.submit();
     await confirmed(provider, swept.built.txHash);
+    const sweepOutputs = await provider.fetchUTxOs(swept.built.txHash);
+    for (const player of [alice, bob]) {
+      const refunded = sweepOutputs
+        .filter((u) => u.output.address === player.address)
+        .reduce((n, u) => n + BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0"), 0n);
+      expect(refunded).toBe(boxAda(player.key));
+    }
 
     raffle = await poll(() => operator.raffle(opened.raffleId), (r) => r.total === 50);
     // Entries are kept sorted by player key, one per player.

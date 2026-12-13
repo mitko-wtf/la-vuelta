@@ -57,8 +57,16 @@ pub const raffle_id =
   #"00000000000000000000000000000000000000000000000000000000000000f1"
 
 pub fn config() -> Config {
-  Config { ticket_issuer: issuer, operator, max_tickets_per_player: 50 }
+  Config {
+    ticket_issuer: VerificationKey(issuer),
+    operator: VerificationKey(operator),
+    max_tickets_per_player: 50,
+  }
 }
+
+/// A script that stands in for a multisig or DAO in authorization tests.
+pub const multisig_hash =
+  #"3a1700000000000000000000000000000000000000000000000000ff"
 
 pub fn out_ref(index: Int) -> OutputReference {
   OutputReference {
@@ -69,6 +77,11 @@ pub fn out_ref(index: Int) -> OutputReference {
 
 /// The settings UTxO, passed as a reference input.
 pub fn settings_input() -> Input {
+  settings_input_with(config())
+}
+
+/// The settings UTxO holding `config`.
+pub fn settings_input_with(config: Config) -> Input {
   Input {
     output_reference: out_ref(90),
     output: Output {
@@ -77,7 +90,7 @@ pub fn settings_input() -> Input {
         |> assets.add(settings_policy, settings_token_name, 1),
       datum: InlineDatum(
         SettingsDatum {
-          current: SettingsValue { config: config() },
+          current: SettingsValue { config },
           next: None,
           next_apply: None,
         },
