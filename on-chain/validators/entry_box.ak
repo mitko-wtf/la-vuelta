@@ -4,8 +4,9 @@
 //// UTxO pays their tickets (plus min ada) to this script with an inline
 //// `EntryBox { player, raffle_id }` datum. No script runs to create a box.
 //// Later, anyone sweeps many boxes into the raffle in one `EnterBatch`
-//// transaction; the raffle validator does all the accounting. Until then the
-//// player can take the box back.
+//// transaction; the raffle validator does all the accounting, including
+//// paying each box's ada back to its player (one refund output per player).
+//// Until then the player can take the box back.
 
 use aiken/collection/list
 use aiken/collection/dict
