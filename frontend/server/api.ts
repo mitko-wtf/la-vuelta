@@ -6,8 +6,10 @@
 //     local Yaci devnet), so the provider key never reaches the browser.
 //  2. Holds the backend wallet (MNEMONIC in off-chain/.env.local), which is the
 //     ticket issuer and raffle operator. It enforces the anti-cheat rules
-//     before signing: one free scan per shop per player per day, purchase
-//     bonuses only with a cashier's one-time code, one check-in a day.
+//     before signing: one free scan per shop per player per day, only with
+//     the shop's sticker token and under a per-shop daily cap, purchase
+//     bonuses only with a cashier's one-time code (wrong guesses capped per
+//     IP), one check-in a day.
 //  3. Keeps small off-chain state (followers, pushes, cashier codes, invites)
 //     in a JSON file under .data/ (gitignored).
 //
@@ -16,7 +18,7 @@
 // off-chain/src/contract.ts), so shop stats can be read back from the chain.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,6 +144,38 @@ function masterSecret(name: "RAFFLE_SECRET" | "SPONSOR_SECRET"): string {
 }
 function deriveSecret(name: "RAFFLE_SECRET" | "SPONSOR_SECRET", closeTime: number, label: string): string {
   return createHmac("sha256", masterSecret(name)).update(`${closeTime}|${label}`).digest("hex");
+}
+
+// ---------------------------------------------------------- sticker tokens
+
+// Each shop's window sticker QR carries t=<token>, a short HMAC of the shop
+// slug, so /api/scan only accepts scans from someone who saw the sticker (or
+// its photo). SHOP_TOKEN_SECRET sets the key; without it the key is derived
+// from RAFFLE_SECRET, so nothing extra needs to be stored. Changing the key
+// invalidates every printed sticker.
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function stickerKey(): string {
+  const own = (process.env.SHOP_TOKEN_SECRET ?? "").trim();
+  if (own) return own;
+  return createHmac("sha256", masterSecret("RAFFLE_SECRET")).update("sticker-tokens").digest("hex");
+}
+function stickerToken(slug: string): string {
+  const mac = createHmac("sha256", stickerKey()).update(`sticker|${slug}`).digest();
+  let out = "";
+  // 10 base32 characters = 50 bits.
+  for (let i = 0; i < 10; i++) {
+    const bit = i * 5;
+    const byte = bit >> 3;
+    const word = (mac[byte]! << 8) | mac[byte + 1]!;
+    out += BASE32[(word >> (11 - (bit & 7))) & 31];
+  }
+  return out;
+}
+function stickerTokenValid(slug: string, token: unknown): boolean {
+  if (typeof token !== "string") return false;
+  const given = Buffer.from(token.trim().toUpperCase());
+  const expected = Buffer.from(stickerToken(slug));
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 // ------------------------------------------------------------ issue queue
@@ -427,15 +461,57 @@ function payInviteBonus(address: string) {
   enqueue({ playerAddress: inv.inviter, amount: 2, shop: "", reason: "invite" });
 }
 
+// The caller's IP. X-Forwarded-For is client-controlled, so it is read only
+// behind a proxy we trust (TRUST_PROXY=1, set on the host), and then only its
+// last hop: the address the proxy itself saw, which a client can't forge.
+function clientIp(req: IncomingMessage): string {
+  const forwarded = req.headers["x-forwarded-for"];
+  if (process.env.TRUST_PROXY === "1" && forwarded) {
+    const hops = String(forwarded).split(",").map((h) => h.trim()).filter(Boolean);
+    if (hops.length) return hops[hops.length - 1]!;
+  }
+  return String(req.socket.remoteAddress ?? "");
+}
+
+/** A request straight from this machine (dev server), not through a proxy. */
+function fromLocalhost(req: IncomingMessage): boolean {
+  const ip = String(req.socket.remoteAddress ?? "");
+  return !req.headers["x-forwarded-for"] && (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1");
+}
+
 // Simple per-IP rate limit for player actions (in memory).
 const hits = new Map<string, number[]>();
 function rateLimited(req: IncomingMessage, limit = 30, windowMs = 60 * 60 * 1000): boolean {
-  const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0]!.trim();
+  const ip = clientIp(req);
   const now = Date.now();
   const list = (hits.get(ip) ?? []).filter((t) => now - t < windowMs);
   list.push(now);
   hits.set(ip, list);
   return list.length > limit;
+}
+
+// Wrong cashier codes per IP. Codes are 6 digits and live ~3 minutes, so a
+// small allowance stops anyone from guessing their way to purchase tickets.
+const CODE_FAILS_PER_HOUR = Number(process.env.CODE_FAILS_PER_HOUR ?? 10);
+const codeFails = new Map<string, number[]>();
+function codeAttemptsBlocked(req: IncomingMessage): boolean {
+  const now = Date.now();
+  const list = (codeFails.get(clientIp(req)) ?? []).filter((t) => now - t < 60 * 60 * 1000);
+  return list.length >= CODE_FAILS_PER_HOUR;
+}
+function recordCodeFail(req: IncomingMessage) {
+  const ip = clientIp(req);
+  codeFails.set(ip, [...(codeFails.get(ip) ?? []), Date.now()]);
+}
+
+// Free scan tickets per shop per day, so even a leaked sticker token can't
+// mint tickets without limit.
+const SHOP_DAILY_SCAN_CAP = Number(process.env.SHOP_DAILY_SCAN_CAP ?? 300);
+function scansToday(shop: string): number {
+  const day = today();
+  let n = 0;
+  for (const byShop of Object.values(store.freeScans)) if (byShop[shop] === day) n += 1;
+  return n;
 }
 
 // Shop staff authenticate with a PIN per shop: SHOP_PINS="la-cana:1234,raro-cafe:5678".
@@ -456,8 +532,15 @@ function shopAuthorized(req: IncomingMessage, shop: string): boolean {
 function adminAuthorized(req: IncomingMessage, token: unknown): boolean {
   const expected = (process.env.ADMIN_TOKEN ?? "").trim();
   if (expected) return token === expected;
-  const ip = String(req.socket.remoteAddress ?? "");
-  return !req.headers["x-forwarded-for"] && (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1");
+  return fromLocalhost(req);
+}
+
+function localStickerTokens(): Record<string, string> | undefined {
+  try {
+    return Object.fromEntries(SHOPS.map((s) => [s.slug, stickerToken(s.slug)]));
+  } catch {
+    return undefined; // no RAFFLE_SECRET / SHOP_TOKEN_SECRET configured yet
+  }
 }
 
 // ----------------------------------------------------------------- routes
@@ -474,7 +557,7 @@ const routes: Record<string, Handler> = {
     json(res, 200, { ok: true, queue: queue.length, at: Date.now() });
   },
 
-  "GET /api/config": async (_req, res) => {
+  "GET /api/config": async (req, res) => {
     const { env, deployment } = await backend();
     const s = deriveScripts(deployment, env.networkId);
     json(res, 200, {
@@ -489,18 +572,28 @@ const routes: Record<string, Handler> = {
       shops: SHOPS.map((shop) => ({ ...shop, shopOfTheDay: shopsOfTheDay().includes(shop.slug) })),
       routeSize: Math.min(5, SHOPS.length),
       routeBonus: ROUTE_BONUS,
+      // Dev convenience: the app running on this machine gets the sticker
+      // tokens, so the "pick the shop" buttons work without printed stickers.
+      // Remote players never see them; they must scan the real sticker.
+      ...(fromLocalhost(req) ? { stickerTokens: localStickerTokens() } : {}),
     });
   },
 
   // Free daily ticket for scanning a shop's window sticker.
   "POST /api/scan": async (req, res) => {
     if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
-    const { address, shop } = await body(req);
+    const { address, shop, token } = await body(req);
     if (!validAddress(address) || !shopBySlug(shop)) return json(res, 400, { error: "Datos inválidos" });
+    if (!stickerTokenValid(shop, token)) {
+      return json(res, 403, { error: "Escaneá el QR de la vidriera del comercio para sumar tu ticket gratis." });
+    }
     const day = today();
     store.freeScans[address] ??= {};
     if (store.freeScans[address]![shop] === day) {
       return json(res, 409, { error: "Ya sumaste tu ticket gratis acá hoy. Volvé mañana o comprá algo para sumar más." });
+    }
+    if (scansToday(shop) >= SHOP_DAILY_SCAN_CAP) {
+      return json(res, 429, { error: "Este comercio ya repartió todos los tickets gratis de hoy. Comprando, sumás igual." });
     }
     store.freeScans[address]![shop] = day;
     store.followers[shop] = [...new Set([...(store.followers[shop] ?? []), address])];
@@ -534,9 +627,14 @@ const routes: Record<string, Handler> = {
   // Player redeems the cashier's code (scanned QR or typed).
   "POST /api/purchase": async (req, res) => {
     if (rateLimited(req)) return json(res, 429, { error: "Demasiados intentos. Probá en un rato." });
+    if (codeAttemptsBlocked(req)) return json(res, 429, { error: "Demasiados códigos equivocados. Probá en un rato." });
     const { address, code } = await body(req);
     const c = store.codes[String(code)];
-    if (!validAddress(address) || !c) return json(res, 400, { error: "Código inválido" });
+    if (!validAddress(address)) return json(res, 400, { error: "Datos inválidos" });
+    if (!c) {
+      recordCodeFail(req);
+      return json(res, 400, { error: "Código inválido" });
+    }
     if (c.used) return json(res, 409, { error: "Ese código ya se usó" });
     // The cashier sees 60 seconds; we accept 2 more minutes so a first-time
     // customer who is still on the welcome screens doesn't lose it.
@@ -768,6 +866,23 @@ const routes: Record<string, Handler> = {
     await built.sign({ signers: [laVuelta.wallet as any, sponsorWallet] });
     await built.submit();
     json(res, 200, { raffleId, txHash: built.txHash, closeTime });
+  },
+
+  // Every shop's sticker QR link with its token, to (re)print the stickers.
+  // GET /api/admin/sticker-links?base=https://your.host  (header x-admin-token
+  // or ?token= when ADMIN_TOKEN is set; localhost only otherwise).
+  "GET /api/admin/sticker-links": async (req, res, url) => {
+    const token = req.headers["x-admin-token"] ?? url.searchParams.get("token") ?? undefined;
+    if (!adminAuthorized(req, token)) return json(res, 401, { error: "No autorizado" });
+    const host = req.headers["x-forwarded-host"] ?? req.headers.host ?? "localhost:5173";
+    const proto = process.env.TRUST_PROXY === "1" && req.headers["x-forwarded-proto"] ? String(req.headers["x-forwarded-proto"]).split(",")[0]!.trim() : fromLocalhost(req) ? "http" : "https";
+    const base = String(url.searchParams.get("base") || `${proto}://${host}`).replace(/\/+$/, "");
+    const links = SHOPS.map((s) => {
+      const t = stickerToken(s.slug);
+      return { slug: s.slug, name: s.name, token: t, url: `${base}/?local=${encodeURIComponent(s.slug)}&t=${t}` };
+    });
+    // Paste `tokens` into design/print/stickers.html (?tokens=...) to print.
+    json(res, 200, { base, links, tokens: links.map((l) => `${l.slug}:${l.token}`).join(",") });
   },
 
   "POST /api/admin/draw": async (req, res) => {

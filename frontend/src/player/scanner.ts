@@ -3,7 +3,7 @@
 
 import { loadScript } from "./ui";
 
-export type ScanHit = { kind: "local"; slug: string } | { kind: "compra"; code: string } | { kind: "invita"; address: string };
+export type ScanHit = { kind: "local"; slug: string; token?: string } | { kind: "compra"; code: string } | { kind: "invita"; address: string };
 
 /** What a La Vuelta QR means: shop sticker, cashier code, or invite. */
 export function parseScan(text: string): ScanHit | null {
@@ -16,7 +16,7 @@ export function parseScan(text: string): ScanHit | null {
     return null;
   }
   const local = params.get("local");
-  if (local) return { kind: "local", slug: local };
+  if (local) return { kind: "local", slug: local, token: params.get("t") ?? undefined };
   const compra = params.get("compra");
   if (compra && /^\d{6}$/.test(compra)) return { kind: "compra", code: compra };
   const invita = params.get("invita");

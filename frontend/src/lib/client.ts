@@ -39,6 +39,8 @@ export type Config = {
   shops: Shop[];
   routeSize?: number;
   routeBonus?: number;
+  /** Shop slug -> sticker token; only sent to a dev server's own machine. */
+  stickerTokens?: Record<string, string>;
 };
 export type RaffleView = {
   raffleId: string;
@@ -175,9 +177,15 @@ export async function me() {
 /** Extra tickets that came with a visit: friends together (+1) or the completed route (+10). */
 export type VisitBonus = { together: number; route: number };
 
-export async function scanShop(shop: string) {
-  const { address } = await player();
-  return api<{ tickets: number; bonus?: VisitBonus }>("/api/scan", { body: { address, shop } });
+/**
+ * Free daily ticket for a shop's sticker. `token` is the t= value from the
+ * sticker QR; without it, a dev server on localhost hands out the tokens in
+ * /api/config so the "pick the shop" buttons work while testing.
+ */
+export async function scanShop(shop: string, token?: string) {
+  const [{ address }, c] = await Promise.all([player(), config()]);
+  const t = token ?? c.stickerTokens?.[shop];
+  return api<{ tickets: number; bonus?: VisitBonus }>("/api/scan", { body: { address, shop, token: t } });
 }
 
 export async function redeemPurchase(code: string) {

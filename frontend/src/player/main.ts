@@ -257,7 +257,7 @@ function renderScanAlt() {
 // --------------------------------------------------------------- earning
 
 async function handleHit(hit: ScanHit) {
-  if (hit.kind === "local") return doScanShop(hit.slug);
+  if (hit.kind === "local") return doScanShop(hit.slug, hit.token);
   if (hit.kind === "compra") return doRedeem(hit.code);
   return doInvite(hit.address);
 }
@@ -280,7 +280,7 @@ async function afterEarn(n: number, shopName: string, double: boolean, kind: "sc
   startFastPoll();
 }
 
-async function doScanShop(slug: string) {
+async function doScanShop(slug: string, token?: string) {
   const shop = shopBySlug(slug);
   if (!shop) {
     toast("No encontramos ese comercio. Probá escanear de nuevo.", "info");
@@ -291,7 +291,7 @@ async function doScanShop(slug: string) {
   S.busy.add(key);
   render();
   try {
-    const r = await (await api()).scanShop(slug);
+    const r = await (await api()).scanShop(slug, token);
     await afterEarn(r.tickets, shop.name, r.tickets > 1, "scan", r.bonus);
   } catch (e) {
     if (errStatus(e) === 409) alreadySheet(shop.name, errText(e));
@@ -652,7 +652,7 @@ async function finishOnb(name: string) {
 function stashParams() {
   const q = new URLSearchParams(location.search);
   const keep: Record<string, string> = {};
-  for (const k of ["local", "compra", "invita"]) {
+  for (const k of ["local", "t", "compra", "invita"]) {
     const v = q.get(k);
     if (v) keep[k] = v;
   }
@@ -702,11 +702,12 @@ const hasEarnParams = () => {
 async function handleParams(phase: "earn" | "invite") {
   const p = readParams();
   if (phase === "earn") {
-    const { compra, local } = p;
+    const { compra, local, t } = p;
     delete p.compra;
     delete p.local;
+    delete p.t;
     writeParams(p);
-    if (local) await doScanShop(local);
+    if (local) await doScanShop(local, t);
     if (compra) await doRedeem(compra);
   } else {
     const { invita } = p;

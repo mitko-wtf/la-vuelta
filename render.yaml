@@ -19,6 +19,9 @@ services:
         value: preprod
       - key: DATA_DIR
         value: /tmp/la-vuelta-data
+      # Behind Render's proxy: per-IP limits read the last X-Forwarded-For hop.
+      - key: TRUST_PROXY
+        value: "1"
       - key: DEMETER_API_KEY
         sync: false
       - key: MNEMONIC
@@ -32,4 +35,6 @@ services:
       - key: SHOP_PINS
         sync: false
       - key: ADMIN_TOKEN
+        sync: false
+      - key: SHOP_TOKEN_SECRET
         sync: false
