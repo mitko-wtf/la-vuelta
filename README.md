@@ -4,6 +4,12 @@
 
 Built for the Cardano DevX Hackathon 2026. La Vuelta is the kickoff's suggested "On-chain loyalty points" dApp, aimed at the weakest Cardano DeFi category in AlphaGrowth's audit, "Incentives & points" (28.8 / 100) ([kickoff](https://alwaystrue.io/hackathon/kickoff)).
 
+## Pitch materials
+
+- **Pitch deck (PDF):** [la-vuelta-pitch.pdf](la-vuelta-pitch.pdf)
+- **Video: interview with our first customer** (La Caña Vermutería, Villa del Parque; Spanish with subtitles, 67 seconds): [interview-with-our-first-customer.mp4](interview-with-our-first-customer.mp4)
+- **Watch online, no download needed:** [Google Drive folder](https://drive.google.com/drive/folders/1OXK9nzeA1pF8S-frzAjUGF2K5I6_INBd) with the deck as Google Slides, the PDF and the video.
+
 ## Try it live (preprod)
 
 - **Player app:** [app.lavuelta.xyz](https://app.lavuelta.xyz) (Spanish, phone-sized; works on desktop too). No download, no wallet, no sign-up: a wallet is created in your browser.
